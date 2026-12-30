@@ -13,7 +13,7 @@ plant_short_git_commit() { sed -i 's|^proptest = .*|proptest = { git = "https://
 plant_forgotten_crate() { sed -i '/^foresheet-instance$/d' tools/panic-crates.txt; }
 plant_member_without_lints() { sed -i '/^\[lints\]/,$d' crates/app/Cargo.toml; }
 plant_hidden_character() { printf '// \342\200\256\n' >> "$main"; }
-plant_unexplained_constant() { sed -i '/^\/\/\/ The longest file/d' "$program"; }
+plant_unexplained_constant() { sed -i '/^\/\/\/ The longest file/d' crates/app/src/file.rs; }
 plant_secret() { printf '// %s%s\n' AKIA ABCDEFGHIJKLMNOP >> "$main"; }
 # shellcheck disable=SC2016 # the variable is for the planted script
 plant_unquoted_variable() { sed -i 's|^copy=.*|copy=$PWD/.cache/deny; ls $copy|' tools/deny; }
@@ -35,7 +35,7 @@ plant_existing_name_loses() { sed -i 's/split(word.as_bytes()).filter(|_| !is_th
 plant_sign_is_a_number() { sed -i 's/number.iter().all(u8::is_ascii_digit)/number.iter().all(|c| c.is_ascii_digit() || *c == b'\''+'\'')/' "$target"; }
 plant_column_behind_return() { sed -i "s/line.strip_suffix('.r')/line.strip_suffix('x')/" "$target"; }
 plant_endless_loop() { sed -i 's/^    let is_name = /    while std::hint::black_box(true) {\n        std::hint::spin_loop();\n    }\n&/' "$target"; }
-plant_too_long_is_cut() { sed -i 's/^const MOST: usize = 64 << 20;/const MOST: usize = 65 << 20;/' "$program"; }
+plant_too_long_is_cut() { sed -i 's/^pub(crate) const MOST: usize = 64 << 20;/pub(crate) const MOST: usize = 65 << 20;/' crates/app/src/file.rs; }
 plant_never_shown() { sed -i 's/if let Some(mut steps) = self.until_shown.take() {/if let Some(mut steps) = self.until_shown.take().filter(|_| false) {/' "$program"; }
 plant_wrong_status() { sed -i 's/ExitCode::FAILURE/ExitCode::from(3)/' "$main"; }
 plant_lost_test() { sed -i '/^fn a_place_is_a_byte_of_the_text/,/^}/d' crates/instance/tests/target.rs; sed -i 'N;/^#\[test\]\n$/d;P;D' crates/instance/tests/target.rs; }
@@ -52,3 +52,11 @@ plant_terminal_kept() { sed -i 's/^    leave_session();/    if false {\n        
 plant_same_file_twice() { sed -i 's/^    one == other || file(one)/    one == other \&\& file(one)/' crates/app/src/program.rs; }
 plant_two_programs() { sed -i 's/match lock.try_lock() {/match lock.try_lock_shared() {/' crates/instance/src/place.rs; }
 plant_others_can_write() { sed -i 's/& 0o022 == 0/\& 0o400 != 0/' crates/instance/src/place.rs; }
+plant_saved_over_theirs() { sed -i 's/let result = document.save(&copy.to_string(), encoding, over);/let over = if over == Over::Nothing { over } else { Over::Whatever };\n            &/' crates/app/src/file.rs; }
+plant_closed_without_asking() { sed -i 's/^        if unsaved.is_empty() {/        if unsaved.len() < 9 {/' "$program"; }
+plant_gone_is_no_loss() { sed -i 's/self.text.is_changed() || self.disk == Disk::Gone/self.text.is_changed()/' crates/app/src/file.rs; }
+plant_going_back_saves() { sed -i 's/^        if self.disk == Disk::HasLater {/        if self.closes \&\& self.disk == Disk::HasLater {/' crates/app/src/file.rs; }
+plant_line_ends_of_before() { sed -i 's/^\( *\)let compared = Compared {/\1let ends = if edits.is_some() { copy.line_ends() } else { ends };\n&/' crates/app/src/file.rs; }
+plant_no_recovery_copy() { sed -i 's/^            recovery.changed();/            recovery.clear();/' crates/app/src/file.rs; }
+plant_not_offered_again() { sed -i 's/^    let left = found.map(|found| found.left).unwrap_or_default();/    let left = found.map(|found| found.left).filter(Vec::is_empty).unwrap_or_default();/' "$program"; }
+plant_saved_while_it_asks() { sed -i 's/^    fn write(&mut self, keep: impl Fn() -> KeepAlive) {/&\n        if let Some(Notice::Theirs { theirs, .. }) = \&self.notice {\n            self.over = Over::Version(theirs.version);\n        }/; s/} else if let Some(Notice::Theirs { theirs, .. }) = &self.notice {/} else if let Some(Notice::Theirs { theirs, .. }) = \&self.notice\n            \&\& self.closes\n        {/' crates/app/src/file.rs; }

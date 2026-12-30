@@ -1,11 +1,13 @@
-//! Foresheet, a text editor. So far it shows files, in tabs, and cannot change them (docs/plan.md, M0 and M1).
+//! Foresheet, a text editor (docs/plan.md).
 //!
 //! `foresheet FILE` only asks the program that has the windows to show it, and starts one if there is none (section 4 of the plan). Without
 //! a place where they could meet, it is that program itself.
 
 mod command;
+mod file;
 mod program;
 mod steps;
+mod window;
 
 use std::env;
 use std::ffi::OsString;
@@ -16,7 +18,8 @@ use steps::Steps;
 
 const USAGE: &str = "\
 usage: foresheet [--new-window] [--wait] [--] FILE[:LINE[:COLUMN]]...
-  Shows files, each in a tab of the window that was used last. They cannot be changed yet.
+  Edits files, each in a tab of the window that was used last. One that is not there yet is made
+  when it is saved.
   --new-window   in a window of their own
   --wait         ends when all of them were closed, and not before; with an error if Foresheet
                  ended otherwise. For programs that have a text edited, as git

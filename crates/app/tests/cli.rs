@@ -37,8 +37,18 @@ struct Screen {
 #[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
 impl Screen {
     fn new() -> Self {
+        // It begins anew whenever nobody is connected any more, and refuses who comes just then: not with `-noreset`.
         let mut server = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-screen", "0", "1000x700x24", "-nolisten", "tcp"])
+            .args([
+                "-displayfd",
+                "1",
+                "-screen",
+                "0",
+                "1000x700x24",
+                "-nolisten",
+                "tcp",
+                "-noreset",
+            ])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -90,8 +100,8 @@ fn a_wrong_command_line_is_answered_with_the_usage() {
 
 #[test]
 fn what_cannot_be_read_ends_the_program_with_the_reason() {
-    let home = Folder::new("unreadable");
-    let missing = home.0.join("missing");
+    let (home, screen) = (Folder::new("unreadable"), Screen::new());
+    let missing = home.0.join("no/such");
     let binary = home.file("binary", b"a\0\x01b");
     for (path, reason) in [
         (&missing, "the file does not exist"),
@@ -99,7 +109,7 @@ fn what_cannot_be_read_ends_the_program_with_the_reason() {
         (&binary, "the file is not a text"),
     ] {
         let path = path.to_str().unwrap();
-        let output = foresheet(&home, "", &[path]);
+        let output = foresheet(&home, &screen.name, &[path]);
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(said(&output), format!("foresheet: {path}: {reason}\n"));
     }
@@ -107,10 +117,10 @@ fn what_cannot_be_read_ends_the_program_with_the_reason() {
 
 #[test]
 fn a_file_too_long_for_the_editor_is_refused_and_not_cut() {
-    let home = Folder::new("long");
+    let (home, screen) = (Folder::new("long"), Screen::new());
     let path = home.file("long", b"");
     std::fs::File::options().write(true).open(&path).unwrap().set_len((64 << 20) + 1).unwrap();
-    let output = foresheet(&home, "", &[path.to_str().unwrap()]);
+    let output = foresheet(&home, &screen.name, &[path.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(1));
     assert!(
         said(&output).ends_with("the file has more than 67108864 bytes\n"),
@@ -132,7 +142,7 @@ fn a_file_is_shown_and_the_time_is_told() {
     let steps = printed.lines().map(|line| line.split_once(' ').unwrap());
     let (times, names): (Vec<_>, Vec<_>) =
         steps.map(|(time, name)| (time.parse::<u128>().unwrap(), name)).unzip();
-    let all = ["started", "file read", "fonts and display", "window asked for", "drawn", "shown"];
+    let all = ["started", "fonts and display", "file read", "window asked for", "drawn", "shown"];
     assert_eq!(names, all);
     assert!(times.is_sorted() && before <= times[0] && times[5] <= now(), "{printed}");
 }

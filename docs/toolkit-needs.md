@@ -6,6 +6,8 @@ sentences in bold are fixed.
 
 Read at 2c10f01; `editor.rs` and what is below it are as at 384599f, where the measurements were made (2.1 GHz Xeon, shared, no display).
 
+**Items 1 to 4 are done** (paranoid-ui f377141, 2026-12-30), as we had wished them, and Foresheet uses them.
+
 ## Asked first, as the rest depends on the answer
 
 **1. Can a text live outside a window?** Today `Editor` owns its text and history, and the window owns the editor. Tabs have to move between windows with all
@@ -63,6 +65,7 @@ window. `raise` takes only this program's own time. Tried by nobody yet.
 14. Loading and finding on a thread; `line_and_column` in a very long line, 344 ms in the middle of one of 100 MB; recovery that keeps changes and not all of the text;
     a watch that tells without reading (M5).
 
+16. The line of a byte in an `EditorText`, and a column that is cheap in a long line. Until then the caret's place is not told in files with a line over 256 KiB.
 15. To be tried: **the first picture before the window is shown.** On the owner's desktop Foresheet asks for its window after 9 to 15 ms, the first picture is drawn some 50 ms later, and
     the server has read it after 35 more. Cartouche measured a window that has its picture as background before it is mapped, and that was its quickest. Every program would gain.
 

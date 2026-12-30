@@ -16,8 +16,18 @@ struct Screen {
 #[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
 impl Screen {
     fn new() -> Self {
+        // It begins anew whenever nobody is connected any more, and refuses who comes just then: not with `-noreset`.
         let mut server = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-screen", "0", "1000x700x24", "-nolisten", "tcp"])
+            .args([
+                "-displayfd",
+                "1",
+                "-screen",
+                "0",
+                "1000x700x24",
+                "-nolisten",
+                "tcp",
+                "-noreset",
+            ])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()

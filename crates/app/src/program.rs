@@ -2,40 +2,52 @@
 
 use std::collections::BTreeMap;
 use std::env;
-use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::MetadataExt as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use foresheet_instance::{Ask, Claim, Home, Knock, Place, Reply, Target, leave_session, serve};
 use paranoid_ui::{
-    App, Column, Editor, Family, FrameNews, Id, KeepAlive, Options, Program, Size, TabBar, TabId,
-    Ui, UiError, Window, WindowId, run,
+    App, Dialog, Editor, Finding, FrameNews, KeepAlive, Options, Program, Proxy, TabId, UiError,
+    Window, WindowId, run,
 };
-use paranoid_ui_document::Document;
+use paranoid_ui_document::{Found, recovery_folder};
 
 use crate::Failure;
+use crate::file::{About, Act, File, FileId, Loaded, MOST, Paths};
 use crate::steps::Steps;
-
-/// The longest file, in bytes: what the toolkit's editor takes. It leaves out what is beyond, so we refuse.
-const MOST: usize = 64 << 20;
+use crate::window::{Frame, Tab, act, go_to, name};
 
 /// How long a program that was started waits for the command that started it, before it takes that for gone.
 const FIRST: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
-enum Message {
+pub(crate) enum Message {
     /// A command asks whether this thread is alive.
     Knock(Knock),
-    /// What a command wants, read.
-    Open(Arc<Wanted>),
+    /// What a command wants, read. Taken out by whoever handles it.
+    Open(Arc<Mutex<Option<Wanted>>>),
     /// No command came.
     NobodyCame,
+    File(FileId, About),
+    /// The user has typed.
+    Edited(FileId),
+    /// The caret has gone elsewhere.
+    Moved,
+    Save,
+    /// A button of the notice, from the left.
+    Act(usize),
+    OpenFind,
+    Find(Finding),
     Selected(TabId),
     CloseTab(TabId),
+    CloseSelected,
+    CloseWindow,
+    /// The answer to what is to become of these.
+    Close(Arc<[FileId]>, Unsaved),
     /// A window has gone, with all its tabs.
     WindowClosed,
     /// The first frame was handed to the X server.
@@ -44,20 +56,18 @@ enum Message {
     Shown,
 }
 
-/// A file that is wanted.
-struct Found {
-    target: Target,
-    text: Text,
+/// What is to become of what is not saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unsaved {
+    Save,
+    Discard,
+    Keep,
 }
 
-enum Text {
-    Read(String),
-    /// It is open, by this path.
-    IsOpen(PathBuf),
-}
-
-struct Wanted {
-    files: Vec<Found>,
+/// Files that are wanted, and those that were not saved the last time.
+pub(crate) struct Wanted {
+    recovered: Vec<Loaded>,
+    files: Vec<(What, Option<Place>)>,
     /// Why others are not among them, a line for each.
     failed: Vec<String>,
     new_window: bool,
@@ -65,24 +75,19 @@ struct Wanted {
     reply: Option<Arc<Reply>>,
 }
 
-/// The paths of what is open, for the threads that read files.
-type Paths = Arc<Mutex<Vec<PathBuf>>>;
-
-/// A file in its tab.
-struct Open {
-    path: PathBuf,
-    window: WindowId,
-    tab: TabId,
-    page: Id<Column>,
-    editor: Id<Editor<Message>>,
-    /// Commands that wait until it is closed.
-    waiting: Vec<Arc<Reply>>,
+enum What {
+    Read(Box<Loaded>),
+    IsOpen(FileId),
 }
 
+type SharedPaths = Arc<Mutex<Paths>>;
+
 struct Foresheet {
-    files: Vec<Open>,
-    paths: Paths,
-    windows: BTreeMap<WindowId, Id<TabBar<Message>>>,
+    proxy: Proxy<Message>,
+    files: BTreeMap<FileId, File>,
+    tabs: Vec<Tab>,
+    paths: SharedPaths,
+    windows: BTreeMap<WindowId, Frame>,
     /// Until the first files are there: without it a program without a window ends.
     first: Option<KeepAlive>,
     /// While the first frame is waited for, if that was asked for.
@@ -98,32 +103,39 @@ pub(crate) fn listen() -> Result<(), Failure> {
     // Another was quicker. The command asks that one.
     let Some(claim) = home.claim()? else { return Ok(()) };
     run(Options::new("foresheet"), |program| {
-        let paths = Paths::default();
-        let first = Some(program.keep_alive());
+        let mut foresheet = Foresheet::new(program);
+        foresheet.first = Some(program.keep_alive());
         // Without the threads the command hears nothing and does it itself.
-        if hear(program, claim, &paths).is_err() {
-            return Err(UiError::Gone);
-        }
-        Ok(Foresheet {
-            files: Vec::new(),
-            paths,
-            windows: BTreeMap::new(),
-            first,
-            until_shown: None,
-        })
+        hear(program, claim, &foresheet.paths).map_err(|_no_threads| UiError::Gone)?;
+        Ok(foresheet)
     })?;
     Ok(())
 }
 
-fn hear(program: &Program<Message>, claim: Claim, paths: &Paths) -> std::io::Result<()> {
+fn hear(program: &Program<Message>, claim: Claim, paths: &SharedPaths) -> std::io::Result<()> {
     let (knocks, opens, late) = (program.proxy(), program.proxy(), program.proxy());
-    let paths = Arc::clone(paths);
+    let (paths, is_first) = (Arc::clone(paths), Mutex::new(true));
     serve(
         claim,
         move |knock| drop(knocks.send(Message::Knock(knock))),
         move |ask: Ask, reply| {
-            let wanted = read(ask.targets, &paths, ask.new_window, Some(Arc::new(reply)));
-            drop(opens.send(Message::Open(Arc::new(wanted))));
+            // Held while the first reads, so that a second command does not open a file that is about to be recovered.
+            let mut is_first = match is_first.lock() {
+                Ok(is_first) => is_first,
+                // One that reads has failed. What is left is offered the next time.
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            let recovered =
+                if std::mem::take(&mut *is_first) { recover(&opens) } else { Vec::new() };
+            let wanted = Wanted {
+                recovered,
+                new_window: ask.new_window,
+                reply: Some(Arc::new(reply)),
+                files: Vec::new(),
+                failed: Vec::new(),
+            };
+            let wanted = read(wanted, ask.targets, &paths, &opens);
+            drop(opens.send(Message::Open(Arc::new(Mutex::new(Some(wanted))))));
         },
     )?;
     let wait = move || {
@@ -135,26 +147,23 @@ fn hear(program: &Program<Message>, claim: Claim, paths: &Paths) -> std::io::Res
 
 /// Shows files and is asked by nobody.
 pub(crate) fn alone(targets: Vec<Target>, until_shown: Option<Steps>) -> Result<(), Failure> {
-    let wanted = read(targets, &Paths::default(), true, None);
-    if wanted.files.is_empty() {
-        return Err(wanted.failed.join("\n").into());
-    }
-    for line in &wanted.failed {
-        crate::complain(&format!("foresheet: {line}"));
-    }
     let measures = until_shown.is_some();
     let mut steps = until_shown.unwrap_or_default();
-    steps.done("file read");
-    run(Options::new("foresheet"), |program| {
+    let mut failed = Vec::new();
+    let ran = run(Options::new("foresheet"), |program| {
         steps.done("fonts and display");
-        let mut foresheet = Foresheet {
+        let mut foresheet = Foresheet::new(program);
+        let wanted = Wanted {
+            recovered: if measures { Vec::new() } else { recover(&foresheet.proxy) },
             files: Vec::new(),
-            paths: Paths::default(),
-            windows: BTreeMap::new(),
-            first: None,
-            until_shown: None,
+            failed: Vec::new(),
+            new_window: true,
+            reply: None,
         };
-        let window = foresheet.open(program, &wanted)?;
+        let wanted = read(wanted, targets, &foresheet.paths, &foresheet.proxy);
+        steps.done("file read");
+        failed.clone_from(&wanted.failed);
+        let window = foresheet.open(program, wanted)?;
         if measures {
             steps.done("window asked for");
             foresheet.until_shown = Some(steps);
@@ -166,33 +175,47 @@ pub(crate) fn alone(targets: Vec<Target>, until_shown: Option<Steps>) -> Result<
             }
         }
         Ok(foresheet)
-    })?;
-    Ok(())
+    });
+    // What the user wants to know is why there was no file, and not what became of the program without one.
+    if failed.is_empty() {
+        return Ok(ran?);
+    }
+    Err(failed.join("\n").into())
+}
+
+/// What was not saved when a program stopped. For a thread that may wait.
+fn recover(proxy: &Proxy<Message>) -> Vec<Loaded> {
+    let found = recovery_folder("foresheet").and_then(|folder| Found::look(&folder, MOST).ok());
+    let left = found.map(|found| found.left).unwrap_or_default();
+    left.into_iter().filter_map(|left| Loaded::recover(left, proxy)).collect()
 }
 
 /// Reads what is wanted, but for what is open already. For a thread that may wait.
 fn read(
+    mut wanted: Wanted,
     targets: Vec<Target>,
-    paths: &Paths,
-    new_window: bool,
-    reply: Option<Arc<Reply>>,
+    paths: &SharedPaths,
+    proxy: &Proxy<Message>,
 ) -> Wanted {
-    // If a thread has failed while it had them, a file may be opened twice. That is no harm.
-    let open = paths.lock().map(|paths| paths.clone()).unwrap_or_default();
-    let mut wanted = Wanted { files: Vec::new(), failed: Vec::new(), new_window, reply };
+    // If a thread has failed while it had them, a file may be opened twice. Saving notices.
+    let mut open = paths.lock().map(|paths| paths.clone()).unwrap_or_default();
+    open.extend(wanted.recovered.iter().map(|file| (file.id, file.document.path().to_owned())));
     for target in targets {
-        let known = open.iter().find(|open| is_same(open, &target.path));
-        let text = match known {
-            Some(path) => Text::IsOpen(path.clone()),
-            None => match Document::open(&target.path, MOST) {
-                Ok((_, text)) => Text::Read(text.text),
+        let known = open.iter().find(|(_, path)| is_same(path, &target.path));
+        let what = match known {
+            Some((id, _)) => What::IsOpen(*id),
+            None => match Loaded::read(&target.path, proxy) {
+                Ok(loaded) => {
+                    open.push((loaded.id, target.path));
+                    What::Read(Box::new(loaded))
+                }
                 Err(why) => {
                     wanted.failed.push(format!("{}: {why}", target.path.display()));
                     continue;
                 }
             },
         };
-        wanted.files.push(Found { target, text });
+        wanted.files.push((what, target.place));
     }
     wanted
 }
@@ -212,32 +235,79 @@ impl App for Foresheet {
         from: Option<WindowId>,
         message: Message,
     ) -> Result<(), UiError> {
+        let selected = from.and_then(|window| self.selected_in(program, window));
         match message {
             Message::Knock(knock) => knock.answer(),
             Message::Open(wanted) => {
-                self.open(program, &wanted)?;
+                if let Some(wanted) = wanted.lock().ok().and_then(|mut wanted| wanted.take()) {
+                    self.open_for(program, wanted)?;
+                }
                 self.first = None;
-                if let Some(reply) = &wanted.reply {
-                    if wanted.failed.is_empty() {
-                        reply.open();
-                        let is_theirs =
-                            |file: &Open| file.waiting.iter().any(|one| Arc::ptr_eq(one, reply));
-                        // All that they asked for was closed while it was read.
-                        if !self.files.iter().any(is_theirs) {
-                            reply.closed();
+            }
+            Message::NobodyCame => self.first = None,
+            Message::File(id, about) => self.heard(program, id, about)?,
+            Message::Edited(id) => self.heard(program, id, About::Edited)?,
+            Message::Moved => {
+                if let Some(tab) = selected
+                    && let (Some(file), Some(frame)) =
+                        (self.files.get(&tab.file), self.windows.get(&tab.window))
+                    && let Some(ui) = program.window(tab.window)
+                {
+                    frame.tell_place(ui, &tab, file)?;
+                }
+            }
+            Message::Save => {
+                if let Some(file) = selected.and_then(|tab| self.files.get_mut(&tab.file)) {
+                    file.save(|| program.keep_alive());
+                    let id = file.id;
+                    self.tell(program, id)?;
+                }
+            }
+            Message::Act(button) => {
+                if let Some(tab) = selected {
+                    self.act(program, tab, button)?;
+                }
+            }
+            Message::OpenFind => {
+                if let Some((tab, frame, ui)) = self.at(program, selected) {
+                    frame.find.open(ui, tab.editor)?;
+                }
+            }
+            Message::Find(what) => {
+                if let Some((tab, frame, ui)) = self.at(program, selected) {
+                    match what {
+                        Finding::Close => {
+                            frame.find.close(ui, tab.editor)?;
+                            ui.focus(tab.editor)?;
                         }
-                    } else {
-                        reply.refuse(&wanted.failed.join("\n"));
+                        Finding::Changed
+                        | Finding::Previous
+                        | Finding::Next
+                        | Finding::Replace
+                        | Finding::ReplaceAll => frame.find.act(ui, tab.editor, what)?,
                     }
                 }
             }
-            Message::NobodyCame => self.first = None,
             Message::Selected(tab) => self.selected(program, tab)?,
-            Message::CloseTab(tab) => self.close(program, tab)?,
+            Message::CloseTab(tab) => {
+                let file = self.tabs.iter().find(|one| one.id == tab).map(|tab| tab.file);
+                self.ask_to_close(program, from, file.into_iter().collect())?;
+            }
+            Message::CloseSelected => {
+                self.ask_to_close(
+                    program,
+                    from,
+                    selected.map(|tab| tab.file).into_iter().collect(),
+                )?;
+            }
+            Message::CloseWindow => {
+                let files = self.tabs.iter().filter(|tab| Some(tab.window) == from);
+                self.ask_to_close(program, from, files.map(|tab| tab.file).collect())?;
+            }
+            Message::Close(files, unsaved) => self.close_all(program, &files, unsaved)?,
             Message::WindowClosed => {
                 if let Some(window) = from {
                     self.windows.remove(&window);
-                    self.forget(|file| file.window == window);
                 }
             }
             Message::Sent => {
@@ -257,147 +327,268 @@ impl App for Foresheet {
     }
 }
 
+/// A tab with its window.
+type At<'p> = (Tab, Frame, &'p mut paranoid_ui::Ui<Message>);
+
 impl Foresheet {
-    /// Shows files in the window that was used last, or in a new one, which is given back.
+    fn new(program: &Program<Message>) -> Self {
+        Self {
+            proxy: program.proxy(),
+            files: BTreeMap::new(),
+            tabs: Vec::new(),
+            paths: SharedPaths::default(),
+            windows: BTreeMap::new(),
+            first: None,
+            until_shown: None,
+        }
+    }
+
+    /// The tab that is seen in a window.
+    fn selected_in(&self, program: &mut Program<Message>, window: WindowId) -> Option<Tab> {
+        let bar = self.windows.get(&window)?.bar;
+        let selected = program.window(window)?.selected_tab(bar).ok()??;
+        self.tabs.iter().find(|tab| tab.id == selected).copied()
+    }
+
+    fn at<'p>(&self, program: &'p mut Program<Message>, tab: Option<Tab>) -> Option<At<'p>> {
+        let tab = tab?;
+        Some((tab, *self.windows.get(&tab.window)?, program.window(tab.window)?))
+    }
+
+    fn tab_of(&self, file: FileId) -> Option<Tab> {
+        self.tabs.iter().find(|tab| tab.file == file).copied()
+    }
+
+    /// Shows what is now to be said of a file.
+    fn tell(&self, program: &mut Program<Message>, file: FileId) -> Result<(), UiError> {
+        if let Some((tab, frame, ui)) = self.at(program, self.tab_of(file))
+            && let Some(file) = self.files.get(&file)
+        {
+            frame.tell(ui, &tab, file)?;
+        }
+        Ok(())
+    }
+
+    fn heard(
+        &mut self,
+        program: &mut Program<Message>,
+        id: FileId,
+        about: About,
+    ) -> Result<(), UiError> {
+        // One that was closed meanwhile has no more to hear.
+        let Some(file) = self.files.get_mut(&id) else { return Ok(()) };
+        file.hear(about, || program.keep_alive());
+        if file.closes && !file.is_unsaved() {
+            return self.close(program, id);
+        }
+        self.tell(program, id)
+    }
+
+    fn act(
+        &mut self,
+        program: &mut Program<Message>,
+        tab: Tab,
+        button: usize,
+    ) -> Result<(), UiError> {
+        let Some(file) = self.files.get_mut(&tab.file) else { return Ok(()) };
+        let Some(what) = act(file, button) else { return Ok(()) };
+        if what == Act::Redo
+            && let Some(ui) = program.window(tab.window)
+        {
+            ui.update_view(tab.editor, Editor::redo)?;
+            file.hear(About::Edited, || program.keep_alive());
+        }
+        file.act(what, || program.keep_alive());
+        if let Some(ui) = program.window(tab.window) {
+            ui.focus(tab.editor)?;
+        }
+        self.tell(program, tab.file)
+    }
+
+    fn open_for(
+        &mut self,
+        program: &mut Program<Message>,
+        mut wanted: Wanted,
+    ) -> Result<(), UiError> {
+        let (reply, failed) = (wanted.reply.clone(), std::mem::take(&mut wanted.failed));
+        self.open(program, wanted)?;
+        let Some(reply) = reply else { return Ok(()) };
+        if !failed.is_empty() {
+            reply.refuse(&failed.join("\n"));
+            return Ok(());
+        }
+        reply.open();
+        let mut waiting = self.files.values().flat_map(|file| &file.waiting);
+        if !waiting.any(|one| Arc::ptr_eq(one, &reply)) {
+            // All that they asked for was closed while it was read.
+            reply.closed();
+        }
+        Ok(())
+    }
+
+    /// Shows files in the window that was used last, or in a new one. Gives back the window of the last.
     fn open(
         &mut self,
         program: &mut Program<Message>,
-        wanted: &Wanted,
+        wanted: Wanted,
     ) -> Result<Option<WindowId>, UiError> {
-        let mut last = None;
-        for file in &wanted.files {
-            let at = match &file.text {
-                Text::IsOpen(path) => self.files.iter().position(|open| open.path == *path),
-                Text::Read(text) => {
+        let Wanted { recovered, files, new_window, reply, .. } = wanted;
+        let mut window = None;
+        let known = |program: &Program<Message>| program.last_used().filter(|_| !new_window);
+        for loaded in recovered {
+            let at = window.or_else(|| known(program));
+            window = Some(self.add(program, loaded, at)?.window);
+        }
+        for (what, place) in files {
+            let tab = match what {
+                What::IsOpen(id) => self.tab_of(id),
+                What::Read(loaded) => {
                     // Two commands may have read it at the same time.
-                    let known = self.files.iter().position(|open| open.path == file.target.path);
-                    match known {
-                        Some(at) => Some(at),
-                        None => Some(self.add(program, &file.target.path, text, last, wanted)?),
+                    let same =
+                        self.files.values().find(|file| file.path() == loaded.document.path());
+                    if let Some(id) = same.map(|file| file.id) {
+                        self.tab_of(id)
+                    } else {
+                        let at = window.or_else(|| known(program));
+                        Some(self.add(program, *loaded, at)?)
                     }
                 }
             };
             // It was open a moment ago, and the user has closed it since: then it is as they want it.
-            let Some(open) = at.and_then(|at| self.files.get_mut(at)) else { continue };
-            open.waiting.extend(wanted.reply.clone());
-            last = Some(open.window);
-            let (window, tab, editor) = (open.window, open.tab, open.editor);
-            let bar = self.windows.get(&window).copied();
-            if let (Some(ui), Some(bar)) = (program.window(window), bar) {
-                ui.select_tab(bar, tab)?;
-                if let Some(place) = file.target.place {
-                    go_to(ui, editor, place)?;
-                }
-                self.selected(program, tab)?;
+            let Some(tab) = tab else { continue };
+            if let Some(file) = self.files.get_mut(&tab.file) {
+                file.waiting.extend(reply.clone());
             }
+            window = Some(tab.window);
+            if let Some((tab, frame, ui)) = self.at(program, Some(tab)) {
+                ui.select_tab(frame.bar, tab.id)?;
+                if let Some(place) = place {
+                    go_to(ui, tab.editor, place)?;
+                }
+            }
+            self.selected(program, tab.id)?;
         }
-        if let Some(window) = last {
+        if let Some(window) = window {
             program.raise(window);
         }
-        Ok(last)
-    }
-
-    /// Makes a tab, and gives its place among the files.
-    fn add(
-        &mut self,
-        program: &mut Program<Message>,
-        path: &Path,
-        text: &str,
-        last: Option<WindowId>,
-        wanted: &Wanted,
-    ) -> Result<usize, UiError> {
-        let known = if wanted.new_window { None } else { program.last_used() };
-        let window = match last.or(known) {
-            Some(window) => window,
-            None => self.window(program)?,
-        };
-        let bar = self.windows.get(&window).copied().ok_or(UiError::Gone)?;
-        let ui = program.window(window).ok_or(UiError::Gone)?;
-        let tab = ui.add_tab(bar, name(path))?;
-        ui.set_tab_tip(bar, tab, path.display().to_string())?;
-        let page = ui.add_expanding(ui.root(), Column::new())?;
-        ui.set_tab_page(bar, tab, page)?;
-        let editor = Editor::new()
-            .family(Family::Mono)
-            .line_numbers()
-            .without_wrapping()
-            .read_only()
-            .with_text(text);
-        let editor = ui.add_view(page, editor, Size::new(200, 100))?;
-        let path = path.to_owned();
-        self.files.push(Open { path, window, tab, page, editor, waiting: Vec::new() });
-        self.tell_paths();
-        Ok(self.files.len().saturating_sub(1))
-    }
-
-    fn window(&mut self, program: &mut Program<Message>) -> Result<WindowId, UiError> {
-        let window = Window::new("Foresheet").size(Size::new(900, 650));
-        let opened = program.open(window.on_closed(Message::WindowClosed), |ui| {
-            let bar = TabBar::new().hides_single().on_select(Message::Selected);
-            ui.add(
-                ui.root(),
-                bar.on_close(Message::CloseTab).on_move(|tab, _| Message::Selected(tab)),
-            )
-        })?;
-        // Only a window that follows a closed one does not open.
-        let (window, bar) = opened.ok_or(UiError::Gone)?;
-        self.windows.insert(window, bar);
         Ok(window)
     }
 
-    /// The keyboard and the title go with the tab.
-    fn selected(&self, program: &mut Program<Message>, tab: TabId) -> Result<(), UiError> {
-        if let Some(file) = self.files.iter().find(|file| file.tab == tab)
-            && let Some(ui) = program.window(file.window)
-        {
-            ui.set_title(file.path.display().to_string());
-            ui.focus(file.editor)?;
-        }
-        Ok(())
-    }
-
-    fn close(&mut self, program: &mut Program<Message>, tab: TabId) -> Result<(), UiError> {
-        let Some(file) = self.files.iter().find(|file| file.tab == tab) else { return Ok(()) };
-        let (window, page) = (file.window, file.page);
-        self.forget(|file| file.tab == tab);
-        let bar = self.windows.get(&window).copied();
-        let (Some(bar), Some(ui)) = (bar, program.window(window)) else { return Ok(()) };
-        ui.remove_tab(bar, tab)?;
-        ui.remove(page)?;
-        if let Some(next) = ui.selected_tab(bar)? {
-            return self.selected(program, next);
-        }
-        program.close(window);
-        Ok(())
-    }
-
-    /// These were closed by the user. Whoever waited for the last of theirs hears it.
-    fn forget(&mut self, is_closed: impl Fn(&Open) -> bool) {
-        let (closed, left) = std::mem::take(&mut self.files).into_iter().partition(&is_closed);
-        self.files = left;
+    fn add(
+        &mut self,
+        program: &mut Program<Message>,
+        loaded: Loaded,
+        window: Option<WindowId>,
+    ) -> Result<Tab, UiError> {
+        // A question to the user may be the window that was used last.
+        let known = window.filter(|window| self.windows.contains_key(window));
+        let window = if let Some(window) = known {
+            window
+        } else {
+            let (window, frame) = Frame::open(program)?;
+            self.windows.insert(window, frame);
+            window
+        };
+        let frame = self.windows.get(&window).copied().ok_or(UiError::Gone)?;
+        let ui = program.window(window).ok_or(UiError::Gone)?;
+        let file = File::new(loaded, self.proxy.clone());
+        let tab = frame.add(ui, window, &file)?;
+        self.tabs.push(tab);
+        self.files.insert(file.id, file);
         self.tell_paths();
-        let closed: Vec<Open> = closed;
-        for reply in closed.into_iter().flat_map(|file| file.waiting) {
+        self.selected(program, tab.id)?;
+        Ok(tab)
+    }
+
+    /// The keyboard and all that is said go with the tab.
+    fn selected(&self, program: &mut Program<Message>, tab: TabId) -> Result<(), UiError> {
+        let tab = self.tabs.iter().find(|one| one.id == tab).copied();
+        if let Some((tab, _, ui)) = self.at(program, tab) {
+            ui.focus(tab.editor)?;
+            self.tell(program, tab.file)?;
+        }
+        Ok(())
+    }
+
+    /// Closes files, once the user has said what is to become of what is not saved.
+    fn ask_to_close(
+        &mut self,
+        program: &mut Program<Message>,
+        window: Option<WindowId>,
+        files: Vec<FileId>,
+    ) -> Result<(), UiError> {
+        let unsaved: Vec<_> = files
+            .iter()
+            .filter_map(|id| self.files.get(id))
+            .filter(|file| file.is_unsaved())
+            .collect();
+        if unsaved.is_empty() {
+            return self.close_all(program, &files, Unsaved::Discard);
+        }
+        // Without a window there is nobody to ask, and so nothing is closed.
+        let Some(window) = window else { return Ok(()) };
+        let names: Vec<String> = unsaved.iter().map(|file| name(file.path())).collect();
+        let text = match names.as_slice() {
+            [name] => format!("{name} has changes that are not saved."),
+            names => format!("These have changes that are not saved:\n{}", names.join("\n")),
+        };
+        let files: Arc<[FileId]> = files.into();
+        let close = |unsaved| Message::Close(Arc::clone(&files), unsaved);
+        Dialog::new(Window::new("Close").follows(window).modal(), "Save the changes?", text)
+            .button("Discard", close(Unsaved::Discard))
+            .letter('d')
+            .button("Cancel", close(Unsaved::Keep))
+            .default_button("Save", close(Unsaved::Save))
+            .letter('s')
+            .open(program)
+            .map(drop)
+    }
+
+    fn close_all(
+        &mut self,
+        program: &mut Program<Message>,
+        files: &[FileId],
+        unsaved: Unsaved,
+    ) -> Result<(), UiError> {
+        for &id in files {
+            let Some(file) = self.files.get_mut(&id) else { continue };
+            match unsaved {
+                Unsaved::Keep => {}
+                Unsaved::Save if file.is_unsaved() => {
+                    file.closes = true;
+                    file.save(|| program.keep_alive());
+                    self.tell(program, id)?;
+                }
+                Unsaved::Save | Unsaved::Discard => self.close(program, id)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Closes a file and its tab, and the window with the last of them.
+    fn close(&mut self, program: &mut Program<Message>, id: FileId) -> Result<(), UiError> {
+        let tab = self.tab_of(id);
+        self.tabs.retain(|tab| tab.file != id);
+        let waiting = self.files.remove(&id).map(File::close).unwrap_or_default();
+        self.tell_paths();
+        for reply in waiting {
             // One for each file that a command asked for: with the last, all are closed.
             if let Some(reply) = Arc::into_inner(reply) {
                 reply.closed();
             }
         }
+        let Some((tab, frame, ui)) = self.at(program, tab) else { return Ok(()) };
+        frame.remove(ui, &tab)?;
+        if let Some(next) = ui.selected_tab(frame.bar)? {
+            return self.selected(program, next);
+        }
+        program.close(tab.window);
+        Ok(())
     }
 
     fn tell_paths(&self) {
         if let Ok(mut paths) = self.paths.lock() {
-            *paths = self.files.iter().map(|file| file.path.clone()).collect();
+            *paths = self.files.values().map(|file| (file.id, file.path().to_owned())).collect();
         }
     }
-}
-
-fn go_to(ui: &mut Ui<Message>, editor: Id<Editor<Message>>, place: Place) -> Result<(), UiError> {
-    let byte = place.byte_in(&ui.view(editor)?.text());
-    ui.update_view(editor, |editor| editor.select(byte..byte))
-}
-
-/// What a tab is called.
-fn name(path: &Path) -> String {
-    path.file_name().unwrap_or(OsStr::new("?")).display().to_string()
 }

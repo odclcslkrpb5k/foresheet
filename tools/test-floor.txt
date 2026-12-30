@@ -9,6 +9,7 @@ foresheet-instance::serve 3
 foresheet-instance::target 7
 foresheet-probe::bin/foresheet-probe 2
 foresheet-probe::screen 2
-foresheet::bin/foresheet 0
+foresheet::bin/foresheet 1
 foresheet::cli 5
+foresheet::editing 9
 foresheet::one_program 7

@@ -1,154 +1,14 @@
-//! Commands that ask one program: files become tabs of it. Xvfb is the X server.
-//!
-//! Not for root, who shares no program with anybody.
+//! Commands that ask one program: files become tabs of it.
+
+mod desk;
 
 use std::ffi::OsString;
-use std::fs::{self, Permissions};
-use std::io::{BufRead as _, BufReader};
-use std::os::unix::fs::PermissionsExt as _;
+use std::fs;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::process::Child;
 
-use rustix::process::{Pid, Signal, kill_process};
-use x11rb::connection::Connection as _;
-use x11rb::protocol::xproto::{
-    AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, MapState,
-};
-use x11rb::rust_connection::RustConnection;
-
-/// Far longer than anything here takes, on a loaded machine too.
-const PATIENCE: Duration = Duration::from_secs(20);
-
-/// A screen, and a home and a runtime folder with nothing in them.
-struct Desk {
-    folder: PathBuf,
-    server: Child,
-    display: String,
-    x: RustConnection,
-    root: u32,
-}
-
-/// A window of Foresheet.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Shown {
-    window: u32,
-    title: String,
-    program: i32,
-}
-
-fn wait_for<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
-    let start = Instant::now();
-    loop {
-        if let Some(value) = ready() {
-            return value;
-        }
-        assert!(start.elapsed() < PATIENCE, "waited too long for {what}");
-        sleep(Duration::from_millis(5));
-    }
-}
-
-#[expect(clippy::unwrap_used, reason = "test helpers: a panic is the failure")]
-impl Desk {
-    fn new(name: &str) -> Self {
-        let mut server = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-screen", "0", "1000x700x24", "-nolisten", "tcp"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let mut number = String::new();
-        BufReader::new(server.stdout.take().unwrap()).read_line(&mut number).unwrap();
-        let display = format!(":{}", number.trim());
-        let (x, screen) = x11rb::connect(Some(&display)).unwrap();
-        let root = x.setup().roots.get(screen).unwrap().root;
-        let folder = std::env::temp_dir().join(format!("foresheet-{name}-{}", std::process::id()));
-        fs::create_dir(&folder).unwrap();
-        fs::set_permissions(&folder, Permissions::from_mode(0o700)).unwrap();
-        for name in ["a.txt", "b.txt", "c.txt"] {
-            fs::write(folder.join(name), "one\ntwo\n").unwrap();
-        }
-        Self { folder, server, display, x, root }
-    }
-
-    fn path(&self, name: &str) -> String {
-        self.folder.join(name).to_str().unwrap().to_owned()
-    }
-
-    fn command(&self, words: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_foresheet"));
-        command
-            .args(words)
-            .current_dir(&self.folder)
-            .env("DISPLAY", &self.display)
-            .env("HOME", &self.folder)
-            .env("XDG_RUNTIME_DIR", &self.folder)
-            .env_remove("XDG_CACHE_HOME")
-            .env_remove("XDG_CONFIG_HOME")
-            .stderr(Stdio::piped());
-        command
-    }
-
-    /// Runs one to its end, which has to be a good one.
-    fn asks(&self, words: &[&str]) {
-        let output = self.command(words).output().unwrap();
-        assert!(output.status.success(), "{words:?}: {}", String::from_utf8_lossy(&output.stderr));
-    }
-
-    /// Text of a property, or nothing if the window has gone.
-    fn property(&self, window: u32, name: u32) -> Option<Vec<u8>> {
-        let found = self.x.get_property(false, window, name, AtomEnum::ANY, 0, 1024).unwrap();
-        found.reply().ok().map(|found| found.value)
-    }
-
-    fn atom(&self, name: &str) -> u32 {
-        self.x.intern_atom(false, name.as_bytes()).unwrap().reply().unwrap().atom
-    }
-
-    fn windows(&self) -> Vec<Shown> {
-        let (title, pid) = (self.atom("_NET_WM_NAME"), self.atom("_NET_WM_PID"));
-        let children = self.x.query_tree(self.root).unwrap().reply().unwrap().children;
-        let shown = |window| {
-            let state = self.x.get_window_attributes(window).unwrap().reply().ok()?.map_state;
-            let title = String::from_utf8(self.property(window, title)?).unwrap();
-            let program = i32::from_ne_bytes(self.property(window, pid)?.try_into().ok()?);
-            (state == MapState::VIEWABLE).then_some(Shown { window, title, program })
-        };
-        children.into_iter().filter_map(shown).collect()
-    }
-
-    /// Waits until there are so many windows, with these at the end of their titles.
-    fn wait_for(&self, titles: &[&str]) -> Vec<Shown> {
-        wait_for(&format!("windows of {titles:?}"), || {
-            let windows = self.windows();
-            let fits = |title: &&str| windows.iter().any(|window| window.title.ends_with(*title));
-            (windows.len() == titles.len() && titles.iter().all(fits)).then_some(windows)
-        })
-    }
-
-    /// As the cross in a window's title does.
-    fn close(&self, window: u32) {
-        let (kind, what) = (self.atom("WM_PROTOCOLS"), self.atom("WM_DELETE_WINDOW"));
-        let event = ClientMessageEvent::new(32, window, kind, [what, 0, 0, 0, 0]);
-        self.x.send_event(false, window, EventMask::NO_EVENT, event).unwrap();
-        self.x.get_input_focus().unwrap().reply().unwrap();
-    }
-}
-
-impl Drop for Desk {
-    fn drop(&mut self) {
-        // The programs end with their server, and without anybody's leave.
-        drop(self.server.kill());
-        drop(self.server.wait());
-        drop(fs::remove_dir_all(&self.folder));
-    }
-}
-
-#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
-fn signal(program: i32, signal: Signal) {
-    kill_process(Pid::from_raw(program).unwrap(), signal).unwrap();
-}
+use desk::{Desk, signal, wait_for};
+use rustix::process::Signal;
 
 #[test]
 fn files_become_tabs_of_one_program_and_none_is_there_twice() {
@@ -251,19 +111,20 @@ fn the_program_has_nothing_of_whoever_started_it() {
 #[test]
 fn what_cannot_be_opened_is_told_to_who_asked() {
     let desk = Desk::new("refused");
-    let output = desk.command(&["a.txt", "missing"]).output().unwrap();
+    fs::create_dir(desk.path("folder")).unwrap();
+    let output = desk.command(&["a.txt", "folder"]).output().unwrap();
     assert_eq!(output.status.code(), Some(1));
-    let said = format!("foresheet: {}: the file does not exist\n", desk.path("missing"));
+    let said = format!("foresheet: {}: it is not a regular file\n", desk.path("folder"));
     assert_eq!(String::from_utf8_lossy(&output.stderr), said);
     desk.wait_for(&["/a.txt"]);
     let output = desk.command(&["/dev/fd/0"]).output().unwrap();
     assert!(output.stderr.ends_with(b"only files that have a name can be opened\n"));
     // Without a folder to meet in, it says so and does it itself.
-    let output = desk.command(&["missing"]).env_remove("XDG_RUNTIME_DIR").output().unwrap();
+    let output = desk.command(&["no/such"]).env_remove("XDG_RUNTIME_DIR").output().unwrap();
     assert!(output.stderr.starts_with(b"foresheet: this is a program of its own: "), "{output:?}");
     // One that was started for nothing does not stay.
     let desk = Desk::new("nothing");
-    let output = desk.command(&["missing"]).output().unwrap();
+    let output = desk.command(&["no/such"]).output().unwrap();
     assert_eq!(output.status.code(), Some(1));
     let lock = desk.folder.join("foresheet");
     let lock = fs::read_dir(lock).unwrap().map(|entry| entry.unwrap().path());

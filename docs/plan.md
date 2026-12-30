@@ -1,7 +1,8 @@
 # Foresheet: plan
 
 Status: **approved by the owner, 2026-12-30** (draft 3, after a red team of four: section 15). M0 is done but for paranoid-ui's word on section 10 and the
-trial of the keys. Of M1 there are the difference between two texts, one program for all commands, and tabs. Nothing can be edited yet.
+trial of the keys. Of M1 there are one program for all commands, tabs, editing, saving,
+what other programs write, closing with a question, recovery, finding. Still missing: section 9's menu, new, open and save as; tabs that leave their window; and what section 5 marks so.
 
 A text editor for Linux (X11), in Rust. It replaces Mousepad for small, quick edits, shows what changed in git
 as VS Code does, and has Sublime Text's many carets.
@@ -132,6 +133,10 @@ wait for all of them, end them at Ctrl+C, and leave its `GIT_DIR` behind, by whi
   program is given nothing.
 
 ## 5. Never losing text
+
+**Built** (2026-12-30) but for four things. Copies of recovery cannot be waited for yet, so a save in place does not wait for one, and logging out loses up to the last two seconds; both are
+asked of paranoid-ui (section 10, 6). Tabs without changes are not offered again after a crash. The differences to another program's text are not shown yet, only mine or theirs.
+Large files are read again at each change.
 
 **Unsaved** is a fact of the document: the text was changed, or its file is gone or not readable any more. The widget knows only the
 first. It decides the title, the question at closing, and recovery.
@@ -328,7 +333,7 @@ Each from M1 on ends with a program that can be used.
 
 | | What | Done when |
 |---|---|---|
-| M0 | Repository and gate. Sublime, Mousepad and our keys tried on the owner's desktop. Section 10 agreed. A program that opens one file, for goal 2 | the targets are replaced by measured ones |
+| M0, done but for the keys | Repository and gate. Sublime, Mousepad and our keys tried on the owner's desktop. Section 10 agreed. A program that opens one file, for goal 2 | the targets are replaced by measured ones |
 | M1 | **Replaces Mousepad:** sections 4, 5 and 9, with `changes` and `instance` | goals 1 and 2, goal 3 for one caret up to 64 MB; and the owner has used it for a week and does not go back |
 | M2 | Git markers | goal 4, and every line of the table in section 6 has a test |
 | M3 | Many carets | goal 3 for many carets, and every rule in section 7 has a test |

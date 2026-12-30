@@ -1,0 +1,220 @@
+//! A screen with Foresheet on it, for the tests. Xvfb is the X server. Not for root, who shares no program with anybody.
+#![expect(clippy::redundant_pub_crate, reason = "it is a module of several test binaries")]
+#![allow(dead_code, reason = "not each of them uses all of it")]
+
+use std::fs::{self, Permissions};
+use std::io::{BufRead as _, BufReader};
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use rustix::process::{Pid, Signal, kill_process};
+use x11rb::connection::Connection as _;
+use x11rb::protocol::xproto::{
+    AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, InputFocus, KEY_PRESS_EVENT,
+    KEY_RELEASE_EVENT, MapState,
+};
+use x11rb::protocol::xtest::ConnectionExt as _;
+use x11rb::rust_connection::RustConnection;
+
+/// Far longer than anything here takes, on a loaded machine too.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// A screen, and a home and a runtime folder with nothing in them.
+pub(crate) struct Desk {
+    pub(crate) folder: PathBuf,
+    pub(crate) server: Child,
+    pub(crate) display: String,
+    pub(crate) x: RustConnection,
+    pub(crate) root: u32,
+}
+
+/// A window of Foresheet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Shown {
+    pub(crate) window: u32,
+    pub(crate) title: String,
+    pub(crate) program: i32,
+}
+
+pub(crate) fn wait_for<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
+    let start = Instant::now();
+    loop {
+        if let Some(value) = ready() {
+            return value;
+        }
+        assert!(start.elapsed() < PATIENCE, "waited too long for {what}");
+        sleep(Duration::from_millis(5));
+    }
+}
+
+#[expect(clippy::unwrap_used, reason = "test helpers: a panic is the failure")]
+impl Desk {
+    pub(crate) fn new(name: &str) -> Self {
+        // It begins anew whenever nobody is connected any more, and refuses who comes just then: not with `-noreset`.
+        let mut server = Command::new("Xvfb")
+            .args([
+                "-displayfd",
+                "1",
+                "-screen",
+                "0",
+                "1000x700x24",
+                "-nolisten",
+                "tcp",
+                "-noreset",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut number = String::new();
+        BufReader::new(server.stdout.take().unwrap()).read_line(&mut number).unwrap();
+        let display = format!(":{}", number.trim());
+        let (x, screen) = x11rb::connect(Some(&display)).unwrap();
+        let root = x.setup().roots.get(screen).unwrap().root;
+        let folder = std::env::temp_dir().join(format!("foresheet-{name}-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        fs::set_permissions(&folder, Permissions::from_mode(0o700)).unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            fs::write(folder.join(name), "one\ntwo\n").unwrap();
+        }
+        Self { folder, server, display, x, root }
+    }
+
+    pub(crate) fn path(&self, name: &str) -> String {
+        self.folder.join(name).to_str().unwrap().to_owned()
+    }
+
+    pub(crate) fn command(&self, words: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_foresheet"));
+        command
+            .args(words)
+            .current_dir(&self.folder)
+            .env("DISPLAY", &self.display)
+            .env("HOME", &self.folder)
+            .env("XDG_RUNTIME_DIR", &self.folder)
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("XDG_CACHE_HOME")
+            .env_remove("XDG_CONFIG_HOME")
+            .stderr(Stdio::piped());
+        command
+    }
+
+    /// Runs one to its end, which has to be a good one.
+    pub(crate) fn asks(&self, words: &[&str]) {
+        let output = self.command(words).output().unwrap();
+        assert!(output.status.success(), "{words:?}: {}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    /// Text of a property, or nothing if the window has gone.
+    pub(crate) fn property(&self, window: u32, name: u32) -> Option<Vec<u8>> {
+        let found = self.x.get_property(false, window, name, AtomEnum::ANY, 0, 1024).unwrap();
+        found.reply().ok().map(|found| found.value)
+    }
+
+    pub(crate) fn atom(&self, name: &str) -> u32 {
+        self.x.intern_atom(false, name.as_bytes()).unwrap().reply().unwrap().atom
+    }
+
+    pub(crate) fn windows(&self) -> Vec<Shown> {
+        let (title, pid) = (self.atom("_NET_WM_NAME"), self.atom("_NET_WM_PID"));
+        let children = self.x.query_tree(self.root).unwrap().reply().unwrap().children;
+        let shown = |window| {
+            let state = self.x.get_window_attributes(window).unwrap().reply().ok()?.map_state;
+            let title = String::from_utf8(self.property(window, title)?).unwrap();
+            let program = i32::from_ne_bytes(self.property(window, pid)?.try_into().ok()?);
+            (state == MapState::VIEWABLE).then_some(Shown { window, title, program })
+        };
+        children.into_iter().filter_map(shown).collect()
+    }
+
+    /// Waits until there are so many windows, with these at the end of their titles.
+    pub(crate) fn wait_for(&self, titles: &[&str]) -> Vec<Shown> {
+        wait_for(&format!("windows of {titles:?}"), || {
+            let windows = self.windows();
+            let fits = |title: &&str| windows.iter().any(|window| window.title.ends_with(*title));
+            (windows.len() == titles.len() && titles.iter().all(fits)).then_some(windows)
+        })
+    }
+
+    /// Gives a window the keyboard, as no window manager runs here to do it.
+    pub(crate) fn focus(&self, window: u32) {
+        self.x.set_input_focus(InputFocus::PARENT, window, 0_u32).unwrap();
+        self.x.get_input_focus().unwrap().reply().unwrap();
+    }
+
+    /// Presses a key by its sign, or by what X11 calls it, with Ctrl or without.
+    pub(crate) fn press(&self, keysym: u32, ctrl: bool) {
+        /// Ctrl's own.
+        const CONTROL: u32 = 0xffe3;
+        let setup = self.x.setup();
+        let first = setup.min_keycode;
+        let count = setup.max_keycode.saturating_sub(first);
+        let map = self.x.get_keyboard_mapping(first, count).unwrap().reply().unwrap();
+        let code = |keysym: u32| {
+            let mut rows = map.keysyms.chunks(map.keysyms_per_keycode.into());
+            let at = rows.position(|row| row.first() == Some(&keysym)).unwrap();
+            first.saturating_add(u8::try_from(at).unwrap())
+        };
+        let fake = |kind, code| {
+            self.x.xtest_fake_input(kind, code, 0, self.root, 0, 0, 0).unwrap();
+        };
+        if ctrl {
+            fake(KEY_PRESS_EVENT, code(CONTROL));
+        }
+        fake(KEY_PRESS_EVENT, code(keysym));
+        fake(KEY_RELEASE_EVENT, code(keysym));
+        if ctrl {
+            fake(KEY_RELEASE_EVENT, code(CONTROL));
+        }
+        self.x.get_input_focus().unwrap().reply().unwrap();
+    }
+
+    pub(crate) fn types(&self, text: &str) {
+        for sign in text.chars() {
+            self.press(sign.into(), false);
+        }
+    }
+
+    pub(crate) fn ctrl(&self, sign: char) {
+        self.press(sign.into(), true);
+    }
+
+    /// Waits until a file has this in it.
+    pub(crate) fn wait_for_file(&self, name: &str, text: &str) {
+        let mut last = String::new();
+        let start = Instant::now();
+        while start.elapsed() < PATIENCE {
+            last = fs::read_to_string(self.path(name)).unwrap_or_default();
+            if last == text {
+                return;
+            }
+            sleep(Duration::from_millis(5));
+        }
+        assert_eq!(last, text, "{name} after {PATIENCE:?}");
+    }
+
+    /// As the cross in a window's title does.
+    pub(crate) fn close(&self, window: u32) {
+        let (kind, what) = (self.atom("WM_PROTOCOLS"), self.atom("WM_DELETE_WINDOW"));
+        let event = ClientMessageEvent::new(32, window, kind, [what, 0, 0, 0, 0]);
+        self.x.send_event(false, window, EventMask::NO_EVENT, event).unwrap();
+        self.x.get_input_focus().unwrap().reply().unwrap();
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        // The programs end with their server, and without anybody's leave.
+        drop(self.server.kill());
+        drop(self.server.wait());
+        drop(fs::remove_dir_all(&self.folder));
+    }
+}
+
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+pub(crate) fn signal(program: i32, signal: Signal) {
+    kill_process(Pid::from_raw(program).unwrap(), signal).unwrap();
+}
