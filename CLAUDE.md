@@ -5,7 +5,7 @@ A text editor for Linux (X11), in Rust, on paranoid-ui. The design, its reasons 
 
 **This repository is public.** Notes go in `claude-notes/` (gitignored), one topic per file, indexed in its `INDEX.md`: read that at the start of a session, if it is
 there. Any other notes file is added to `.gitignore` before it is written. What is useful to others goes in `docs/`: no names of private projects, machines or people,
-and no private paths.
+and no private paths. The commit hooks look for such names, where the maintainer's `agora` command is installed.
 
 ## Goals, in order
 

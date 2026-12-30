@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Refuses a commit when the message names a private project or machine: this repository is public. The names are in
+# the maintainer's own list, which `agora` reads, and are not here. Without that command nothing is checked, and it says so.
+set -euo pipefail
+
+if ! command -v agora >/dev/null; then
+  printf 'commit-msg: no agora command; private names were not looked for\n' >&2
+  exit 0
+fi
+exec agora guard check --message "$1"
