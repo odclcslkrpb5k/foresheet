@@ -66,19 +66,23 @@ its compositor, on a shared cloud machine at load 0.5, 10 runs each, taking turn
 | Mousepad | 184 (228) | 477 (506) |
 | Mousepad, from a key until it is seen, 40 keys | 25 (26) | 25 (27) |
 
-**On the owner's desktop** (2026-12-30, 20 runs, 100 keys, governor "powersave", load 1.8 when opening and 1.6 for the keys). Medians, p95 in brackets. *Window* is the median
-until there was one. At a load of 4.2 the medians were nearly the same.
+**On the owner's desktop** (2026-12-30, 20 runs, governor "powersave", load 1), by Foresheet's own clock; medians in ms, counted from before it was started:
 
-| | 100 KB | window | 11 MB | window |
-|---|---|---|---|---|
-| Foresheet, which cannot edit yet | 170 (199), least 125 | 160 | 192 (265), least 158 | 183 |
-| Mousepad | 396 (477), least 340 | 390 | 616 (694), least 519 | 610 |
-| Mousepad, a key | 27 (35) | | 25 (37) | |
+| Until | 100 KB | 11 MB |
+|---|---|---|
+| started | 4 | 5 |
+| file read | 5 | 32 |
+| fonts and display ready | 8 | 35 |
+| **window asked for** | **9** | **67** |
+| drawn | 35 | 89 |
+| read by the X server | **73** | **122** |
 
-- **Goal 2 is missed by 30 ms,** and nearly all the time goes before there is a window. In the container the program asks for its window 8 ms after its start. Cartouche found that
-  xfwm4 takes 35 to 40 ms for one on its host. So some 100 ms are not accounted for, and paranoid-ui's notes have the same riddle. `tools/desktop-bench open` now tells each step, and what a
-  bare window takes.
-- 11 MB cost 22 ms more, all of it before the window, as the file is read first.
+- **Of 73 ms the program takes 9.** The rest is the window manager and the compositor: a bare window takes them 57 (p95 71).
+- **For 11 MB** reading takes 27 ms and the editor 32 more, before the window is asked for. A window first and the text after it would hide both.
+- **Mousepad, a key** until it is seen: 27 (p95 35), and 25 (37) with 11 MB.
+- **Void are the first three measurements from outside,** by which Foresheet took 151 to 173 ms and Mousepad 387 to 413. The probe looked for a new window among all that there were, and
+  a desktop has hundreds: with 300 others it added 60 ms to each editor's time, with 1,000 it added 220. The X server tells it of new ones now, and it is the same with
+  0, 300 and 1,000. The figures on the virtual screen above had no other windows. To be measured again.
 
 ## 3. Decisions
 

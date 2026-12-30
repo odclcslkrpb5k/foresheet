@@ -43,3 +43,4 @@ plant_long_texts_from_the_front() { sed -i 's/^const LONG: usize = 4096;/const L
 plant_patience_not_asked() { sed -i 's/if (self.goes_on)() { Ok/if (self.goes_on)() || self.steps == 0 { Ok/' crates/changes/src/lib.rs; }
 plant_block_with_the_brace_before() { sed -i 's/^const NOT_AFTER_EMPTY: i64 = 20;/const NOT_AFTER_EMPTY: i64 = 0;/' crates/changes/src/slide.rs; }
 plant_common_line_lost() { sed -i 's/side.start.saturating_add(before)/side.start/' crates/changes/src/lib.rs; }
+plant_all_windows_looked_through() { sed -i 's/for &window in self.new.borrow().iter() {/for \&window in \&self.x.query_tree(self.root)?.reply()?.children {/' crates/probe/src/screen.rs; }

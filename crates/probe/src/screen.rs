@@ -1,11 +1,13 @@
 //! The screen as the X server has it, and a key pressed as by a user.
 
+use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use x11rb::connection::Connection as _;
+use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
-    AtomEnum, ConnectionExt as _, CreateWindowAux, ImageFormat, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
-    MapState, PropMode, WindowClass,
+    AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, CreateWindowAux, EventMask,
+    ImageFormat, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MapState, PropMode, WindowClass,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
@@ -17,7 +19,7 @@ use crate::{Failure, wait_for};
 /// takes longer to fetch, and the clock is as coarse as that.
 const PART: (u16, u16) = (700, 400);
 
-/// Windows within windows that are looked through for a title: a window manager puts one or two around each.
+/// How deep a window that has the keyboard may be within another: those of toolkits, and what a window manager puts around.
 const DEPTH: usize = 4;
 
 /// Of a thousand pixels, how many may differ and it is still the same: a caret that blinks is some 40 of 280,000.
@@ -58,6 +60,9 @@ pub(crate) struct Screen {
     root: u32,
     size: (u16, u16),
     x_code: u8,
+    title_atom: u32,
+    /// Those that were made since it was last asked to forget them.
+    new: RefCell<Vec<u32>>,
 }
 
 impl Screen {
@@ -71,30 +76,41 @@ impl Screen {
         let mut rows = map.keysyms.chunks(usize::from(map.keysyms_per_keycode).max(1));
         let at = rows.position(|row| row.first() == Some(&X_KEY)).ok_or("no key types an x")?;
         let x_code = first.saturating_add(u8::try_from(at)?);
-        Ok(Self { x, root, size, x_code })
+        // The server tells of each window that is made. Looking for a new one among all of a desktop took longer than what is measured: with
+        // 300 others there, 60 ms more.
+        let hears = ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY);
+        x.change_window_attributes(root, &hears)?.check()?;
+        let title_atom = x.intern_atom(false, b"_NET_WM_NAME")?.reply()?.atom;
+        Ok(Self { x, root, size, x_code, title_atom, new: RefCell::default() })
     }
 
-    /// The window on the screen that has this in its title.
+    /// Hears what windows were made.
+    fn listen(&self) -> Result<(), Failure> {
+        while let Some(event) = self.x.poll_for_event()? {
+            if let Event::CreateNotify(made) = event {
+                self.new.borrow_mut().push(made.window);
+            }
+        }
+        Ok(())
+    }
+
+    /// What is there by now is no window of the program that is started next.
+    pub(crate) fn forget_windows(&self) -> Result<(), Failure> {
+        self.x.sync_now()?;
+        self.listen()?;
+        self.new.borrow_mut().clear();
+        Ok(())
+    }
+
+    /// The new window on the screen that has this in its title.
     pub(crate) fn window(&self, title: &str) -> Result<Option<u32>, Failure> {
-        let name = self.x.intern_atom(false, b"_NET_WM_NAME")?.reply()?.atom;
-        let mut level = vec![self.root];
-        for _ in 0..DEPTH {
-            let mut next = Vec::new();
-            for window in level {
-                next.extend(self.children(window)?.unwrap_or_default());
+        self.listen()?;
+        for &window in self.new.borrow().iter() {
+            if self.has_title(window, self.title_atom, title)? == Some(true) {
+                return Ok(Some(window));
             }
-            for &window in &next {
-                if self.has_title(window, name, title)? == Some(true) {
-                    return Ok(Some(window));
-                }
-            }
-            level = next;
         }
         Ok(None)
-    }
-
-    fn children(&self, window: u32) -> Result<Option<Vec<u32>>, Failure> {
-        Ok(Some(asked!(self.x.query_tree(window)).children))
     }
 
     fn has_title(&self, window: u32, name: u32, title: &str) -> Result<Option<bool>, Failure> {

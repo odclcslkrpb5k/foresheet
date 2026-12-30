@@ -71,6 +71,7 @@ impl Drop for Running<'_> {
 
 impl<'s> Running<'s> {
     fn start(editor: &Editor, screen: &'s Screen) -> Result<Self, Failure> {
+        screen.forget_windows()?;
         let (program, words) = editor.command.split_first().ok_or(USAGE)?;
         let child = Command::new(program)
             .args(words)

@@ -4,6 +4,9 @@ use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
+use x11rb::connection::Connection as _;
+use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass};
+
 struct Screen {
     server: Child,
     name: String,
@@ -51,6 +54,14 @@ impl Drop for Screen {
 #[test]
 fn an_editor_is_timed() {
     let screen = Screen::new();
+    // As on a desktop where much is open. Looking through them all took a second with so many, which was added to the time of the editor.
+    let (x, number) = x11rb::connect(Some(&screen.name)).unwrap();
+    let root = x.setup().roots[number].root;
+    for _ in 0..4000 {
+        let (id, class) = (x.generate_id().unwrap(), WindowClass::INPUT_OUTPUT);
+        x.create_window(0, id, root, 0, 0, 1, 1, 0, class, 0, &CreateWindowAux::new()).unwrap();
+    }
+    x.get_input_focus().unwrap().reply().unwrap();
     let file = screen.folder.join("measured.txt");
     std::fs::write(&file, "a line that can be seen\n".repeat(100)).unwrap();
     // Built with the tests of the whole workspace, beside this one.
@@ -63,6 +74,7 @@ fn an_editor_is_timed() {
     assert_eq!(row[..2], ["ours", "3"], "{out}");
     let [window, least] = [2, 3].map(|at| row[at].parse::<f64>().unwrap());
     assert!(0.0 < window && window <= least, "{out}");
+    assert!(window < 500.0, "{out}");
 }
 
 #[test]
