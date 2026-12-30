@@ -57,6 +57,16 @@ probably in the cache; a key is the median of 200:
   each needs the text. A copy holds up the window for 65 ms at 100 MB.
 - **In one line of 100 MB** the widget's `line_and_column` takes 344 ms, which the bar would ask for at each move.
 
+**The first program that shows a file,** measured from outside by `foresheet-probe` (2026-12-30): from the start until the text is on the screen, on Xvfb with xfwm4 and
+its compositor, on a shared cloud machine at load 0.5, 10 runs each, taking turns; medians, p95 in brackets, in ms. Mousepad 0.6.1 has its default settings. The
+owner's desktop is still to be measured, and is what goal 2 is about.
+
+| | 100 KB | 11 MB |
+|---|---|---|
+| Foresheet, which cannot edit yet | 48 (50) | 99 (117) |
+| Mousepad | 184 (228) | 477 (506) |
+| Mousepad, from a key until it is seen, 40 keys | 25 (26) | 25 (27) |
+
 ## 3. Decisions
 
 - **One running program has all windows,** since a file opens as a tab in it and tabs move between windows (owner, 2026-12-28).
@@ -289,6 +299,7 @@ From the standard's Rust starter: exact pins, offline gate in a container, plant
 | `git` | the only one that starts git |
 | `instance` | the command's side, the lock, the socket and its messages. Fuzzed |
 | `colours` | grammars, on a thread |
+| `probe` | measures editors from outside. Given to nobody |
 
 Tests drive the program through `Ui` without a display. Under Xvfb, with a window manager: tabs between windows, two starts at once, a stopped
 program, kill, SIGTERM, a lost X server, a full disk, other programs' writes, commits made elsewhere.

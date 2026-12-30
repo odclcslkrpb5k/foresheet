@@ -35,6 +35,8 @@ docker compose run --build --rm prove-checks   # plants a bug for each check
 docker compose run --build --rm supply-chain   # advisories
 ```
 
+`tools/desktop-bench open` and `tools/desktop-bench keys` time Foresheet, Mousepad and Sublime Text on the desktop they are run on.
+
 ## License
 
 MIT.

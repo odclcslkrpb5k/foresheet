@@ -3,7 +3,9 @@
 A text editor for Linux (X11), in Rust, on paranoid-ui. The design, its reasons and the milestones are in
 [`docs/plan.md`](docs/plan.md): update it in the same commit as what changes it.
 
-Durable context goes in `docs/`, which is public: no names of private projects, machines or people, and no private paths.
+**This repository is public.** Notes go in `claude-notes/` (gitignored), one topic per file, indexed in its `INDEX.md`: read that at the start of a session, if it is
+there. Any other notes file is added to `.gitignore` before it is written. What is useful to others goes in `docs/`: no names of private projects, machines or people,
+and no private paths.
 
 ## Goals, in order
 
@@ -32,6 +34,7 @@ last read at `8eb1e4ad798cf9a79258b541120b4778747bf548`. It is maintained elsewh
 
 Deviations (RP-6):
 
+- **RP-3:** the notes are a gitignored folder, `claude-notes/`, and not one file in the repository (owner, 2026-12-30).
 - **RP-7:** a Cargo workspace under `crates/`, not `src/`, as in the other Rust projects.
 
 ## Commands

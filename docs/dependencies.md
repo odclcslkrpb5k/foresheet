@@ -9,6 +9,7 @@ justified in [its own list](https://github.com/odclcslkrpb5k/paranoid-ui/blob/2c
 
 | Crate | Version | Unsafe | Used by | Why | What else there was |
 |---|---|---|---|---|---|
+| `x11rb` | 0.14.0 | 69 | `foresheet-probe`, which nobody is given | Looks at windows and presses keys, to measure editors from outside. The version that paranoid-ui has, where its own `unsafe` is off. | |
 | `proptest` | 1.12.0 | 5 | tests | Properties of every parser (TS-16). | |
 
 ## In the image that builds and checks

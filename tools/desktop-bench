@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Times Foresheet, Mousepad and Sublime Text, those that are installed, on the desktop it is run on. On the host, after the gate, whose build it uses:
+#
+#   tools/desktop-bench open [RUNS]    from starting each until its text is seen: 20 runs of each, for 100 KB and 11 MB
+#   tools/desktop-bench keys [COUNT]   from a key until it is seen: 100 keys. Not yet for Foresheet, which cannot be typed in
+#
+# Windows come and go for a minute or two: leave mouse and keyboard alone. `keys` types into a copy in a temporary folder, looks before each key that the
+# window has the keyboard, and stops if not. Each editor has a home of its own in that folder, so none of the user's settings, recent files or
+# sessions is read or changed. The report also goes to .cache/desktop-bench/.
+{
+set -euo pipefail
+shopt -s inherit_errexit
+cd "$(dirname "$0")/.."
+die() { printf 'desktop-bench: %s\n' "$*" >&2; exit 1; }
+
+mode=${1:-}
+case $mode in
+  open) count=${2:-20} ;;
+  keys) count=${2:-100} ;;
+  *) die "usage: tools/desktop-bench open [RUNS] | keys [COUNT]" ;;
+esac
+[[ $count =~ ^[1-9][0-9]*$ ]] || die "not a number of runs: $count"
+[[ -n ${DISPLAY:-} ]] || die "there is no X display here"
+built=$PWD/.cache/target/release
+[[ -x $built/foresheet && -x $built/foresheet-probe ]] || die "nothing is built: docker compose run --build --rm check"
+
+folder=$(mktemp -d)
+trap 'rm -rf "$folder"' EXIT
+mkdir "$folder/home"
+# The name is looked for in the titles of windows.
+file=$folder/foresheet-bench.txt
+# With another home the X server's password would not be found, and without the session's bus no program that runs already is asked.
+alone=(env "XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority}" "HOME=$folder/home" "XDG_CONFIG_HOME=$folder/home/config"
+  "XDG_CACHE_HOME=$folder/home/cache" "XDG_DATA_HOME=$folder/home/data" "XDG_STATE_HOME=$folder/home/state"
+  GSETTINGS_BACKEND=memory DBUS_SESSION_BUS_ADDRESS=disabled: NO_AT_BRIDGE=1)
+
+editors=()
+if [[ $mode == open ]]; then editors+=(-- foresheet "${alone[@]}" "$built/foresheet" "$file"); fi
+if command -v mousepad >/dev/null; then
+  editors+=(-- mousepad "${alone[@]}" mousepad --disable-server "$file")
+fi
+if command -v subl >/dev/null; then
+  # It would hand the file to the one that runs, which would then be ended with the window.
+  if pgrep -x sublime_text >/dev/null; then die "Sublime Text is running: close it first"; fi
+  editors+=(-- sublime "${alone[@]}" subl "$file")
+fi
+((${#editors[@]})) || die "there is no editor to time"
+
+lines() {
+  awk -v lines="$1" 'BEGIN { for (n = 1; n <= lines; n++) printf "%07d the quick brown fox jumps over the lazy dog, and back again over %d more\n", n, n * 7919 % 1000 }'
+}
+
+mkdir -p .cache/desktop-bench
+report=.cache/desktop-bench/$(date +%Y%m%d-%H%M%S)-$mode.txt
+{
+  printf 'commit %s, load %s, governor %s\n' "$(git rev-parse --short=12 HEAD)" "$(cut -d' ' -f1-3 /proc/loadavg)" \
+    "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo unknown)"
+  for size in "100 KB:1300" "11 MB:143000"; do
+    lines "${size#*:}" >"$file"
+    printf '\n%s, %s\n' "$mode" "${size%:*}"
+    "$built/foresheet-probe" "$mode" "$count" foresheet-bench.txt "${editors[@]}"
+  done
+} | tee "$report"
+printf '\nreport: %s\n' "$report"
+exit
+}

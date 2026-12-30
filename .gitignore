@@ -1,2 +1,4 @@
 /.cache/
 /target/
+# Agent notes are local durable context, never committed: this repository is public.
+/claude-notes/

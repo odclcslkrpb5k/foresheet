@@ -36,3 +36,4 @@ too_long_is_cut|tests|a_file_too_long_for_the_editor_is_refused_and_not_cut
 never_shown|tests|TIMEOUT .*a_file_is_shown_and_the_time_is_told
 wrong_status|tests|what_cannot_be_read_ends_the_program_with_the_reason
 lost_test|test floor|foresheet-instance::target has 6 tests and a floor of 7
+blank_window_is_done|tests|a_caret_makes_no_other_picture_and_a_line_does
