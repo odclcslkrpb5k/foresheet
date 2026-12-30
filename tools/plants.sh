@@ -39,3 +39,7 @@ plant_never_shown() { sed -i 's/if self.ends_when_shown => {/if !self.ends_when_
 plant_wrong_status() { sed -i 's/ExitCode::FAILURE/ExitCode::from(3)/' "$main"; }
 plant_lost_test() { sed -i '/^fn a_place_is_a_byte_of_the_text/,/^}/d' crates/instance/tests/target.rs; sed -i 'N;/^#\[test\]\n$/d;P;D' crates/instance/tests/target.rs; }
 plant_blank_window_is_done() { sed -i 's/^const PER_THOUSAND: usize = 2;/const PER_THOUSAND: usize = 200;/' crates/probe/src/screen.rs; }
+plant_long_texts_from_the_front() { sed -i 's/^const LONG: usize = 4096;/const LONG: usize = 1 << 40;/' crates/changes/src/histogram.rs; }
+plant_patience_not_asked() { sed -i 's/if (self.goes_on)() { Ok/if (self.goes_on)() || self.steps == 0 { Ok/' crates/changes/src/lib.rs; }
+plant_block_with_the_brace_before() { sed -i 's/^const NOT_AFTER_EMPTY: i64 = 20;/const NOT_AFTER_EMPTY: i64 = 0;/' crates/changes/src/slide.rs; }
+plant_common_line_lost() { sed -i 's/side.start.saturating_add(before)/side.start/' crates/changes/src/lib.rs; }

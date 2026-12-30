@@ -61,7 +61,8 @@ fn an_editor_is_timed() {
     assert!(output.status.success(), "{err:?}");
     let row: Vec<&str> = out.lines().last().unwrap().split_whitespace().collect();
     assert_eq!(row[..2], ["ours", "3"], "{out}");
-    assert!(row[3].parse::<f64>().unwrap() > 0.0, "{out}");
+    let [window, least] = [2, 3].map(|at| row[at].parse::<f64>().unwrap());
+    assert!(0.0 < window && window <= least, "{out}");
 }
 
 #[test]

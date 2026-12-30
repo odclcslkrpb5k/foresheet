@@ -21,7 +21,8 @@ const USAGE: &str = "\
 usage: foresheet-probe open RUNS TITLE -- NAME COMMAND [ARGUMENT...] [-- NAME COMMAND...]...
        foresheet-probe keys COUNT TITLE -- NAME COMMAND [ARGUMENT...] [-- NAME COMMAND...]...
   Each program has to open a window with TITLE in its title, a file's name say.
-  open  the time until the window looks as it does at rest, the programs taking turns
+  open  the time until the window looks as it does at rest, the programs taking turns; `window` is
+        the median until there was one
   keys  the time from pressing x until the window changes. It types into what it opened";
 
 /// Longer than an editor takes to come up, on a slow machine too.
@@ -43,6 +44,8 @@ struct Editor {
     name: String,
     command: Vec<OsString>,
     times: Vec<Duration>,
+    /// Until there was a window, which is mostly the window manager's doing.
+    windows: Vec<Duration>,
 }
 
 /// One that runs, and is ended with this.
@@ -114,14 +117,16 @@ fn time_to_open(
     title: &str,
     screen: &Screen,
     rest: &Picture,
-) -> Result<Duration, Failure> {
+) -> Result<(Duration, Duration), Failure> {
     let start = Instant::now();
     let mut running = Running::start(editor, screen)?;
     let window = running.window(title)?;
-    wait_for("the window to look as before", || {
+    let window_there = start.elapsed();
+    let done = wait_for("the window to look as before", || {
         let picture = screen.picture(window)?;
         Ok(picture.is_some_and(|picture| picture.is_like(rest)).then(|| start.elapsed()))
-    })
+    })?;
+    Ok((window_there, done))
 }
 
 fn open(editors: &mut [Editor], runs: usize, title: &str, screen: &Screen) -> Result<(), Failure> {
@@ -135,8 +140,9 @@ fn open(editors: &mut [Editor], runs: usize, title: &str, screen: &Screen) -> Re
             turns.reverse();
         }
         for (editor, rest) in turns {
-            let time = time_to_open(editor, title, screen, rest)
+            let (window, time) = time_to_open(editor, title, screen, rest)
                 .map_err(|why| format!("{}: {why}", editor.name))?;
+            editor.windows.push(window);
             editor.times.push(time);
         }
     }
@@ -177,12 +183,19 @@ fn percentile(sorted: &[Duration], percent: usize) -> Option<Duration> {
 
 fn report(editors: &mut [Editor]) -> io::Result<()> {
     let mut out = io::stdout().lock();
-    writeln!(out, "{:<24} {:>5} {:>9} {:>9} {:>9}", "ms", "count", "least", "median", "p95")?;
+    let head = ["count", "window", "least", "median", "p95"];
+    writeln!(out, "{:<16}{}", "ms", head.map(|name| format!("{name:>9}")).concat())?;
     for editor in editors {
         editor.times.sort_unstable();
-        let at = |percent| percentile(&editor.times, percent).map_or(0.0, milliseconds);
-        let (count, least, median, high) = (editor.times.len(), at(0), at(50), at(95));
-        writeln!(out, "{:<24} {count:>5} {least:>9.1} {median:>9.1} {high:>9.1}", editor.name)?;
+        editor.windows.sort_unstable();
+        // Keys open no window.
+        let of = |times: &[Duration], percent| {
+            let time = percentile(times, percent);
+            time.map_or_else(|| "-".into(), |time| format!("{:.1}", milliseconds(time)))
+        };
+        let [least, median, high] = [0, 50, 95].map(|percent| of(&editor.times, percent));
+        let row = [editor.times.len().to_string(), of(&editor.windows, 50), least, median, high];
+        writeln!(out, "{:<16}{}", editor.name, row.map(|cell| format!("{cell:>9}")).concat())?;
     }
     Ok(())
 }
@@ -198,7 +211,12 @@ fn measure(words: &[OsString]) -> Result<(), Failure> {
         .map(|group| {
             let (name, command) = group.split_first()?;
             let (name, command) = (name.to_string_lossy().into_owned(), command.to_vec());
-            (!command.is_empty()).then_some(Editor { name, command, times: Vec::new() })
+            (!command.is_empty()).then_some(Editor {
+                name,
+                command,
+                times: Vec::new(),
+                windows: Vec::new(),
+            })
         })
         .collect();
     let mut editors = editors.filter(|editors| !editors.is_empty()).ok_or(USAGE)?;

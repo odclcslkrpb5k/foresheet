@@ -39,16 +39,32 @@ if [[ $mode == open ]]; then editors+=(-- foresheet "${alone[@]}" "$built/foresh
 if command -v mousepad >/dev/null; then
   editors+=(-- mousepad "${alone[@]}" mousepad --disable-server "$file")
 fi
-if command -v subl >/dev/null; then
+sublime=
+for name in subl sublime_text /opt/sublime_text/sublime_text; do
+  if [[ -z $sublime ]] && command -v "$name" >/dev/null; then sublime=$name; fi
+done
+if [[ -n $sublime ]]; then
   # It would hand the file to the one that runs, which would then be ended with the window.
   if pgrep -x sublime_text >/dev/null; then die "Sublime Text is running: close it first"; fi
-  editors+=(-- sublime "${alone[@]}" subl "$file")
+  editors+=(-- sublime "${alone[@]}" "$sublime" "$file")
 fi
+command -v mousepad >/dev/null || printf 'not found, so not timed: mousepad\n'
+[[ -n $sublime ]] || printf 'not found, so not timed: Sublime Text (subl, or /opt/sublime_text)\n'
 ((${#editors[@]})) || die "there is no editor to time"
 
 lines() {
   awk -v lines="$1" 'BEGIN { for (n = 1; n <= lines; n++) printf "%07d the quick brown fox jumps over the lazy dog, and back again over %d more\n", n, n * 7919 % 1000 }'
 }
+
+# A build that has just ended leaves the machine busy for a while, and its load is an average that lags behind.
+load() { cut -d' ' -f1 /proc/loadavg; }
+is_busy() { awk -v load="$(load)" 'BEGIN { exit !(load > 1) }'; }
+for ((waited = 0; waited < 240; waited += 10)); do
+  if ! is_busy; then break; fi
+  if ((waited == 0)); then printf 'the load is %s: waiting until it is 1, for 4 minutes at most\n' "$(load)"; fi
+  sleep 10
+done
+if is_busy; then printf 'the load is still %s: the times below are longer than they would be\n' "$(load)"; fi
 
 mkdir -p .cache/desktop-bench
 report=.cache/desktop-bench/$(date +%Y%m%d-%H%M%S)-$mode.txt

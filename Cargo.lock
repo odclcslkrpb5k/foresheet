@@ -66,6 +66,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "foresheet-changes"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "foresheet-instance"
 version = "0.1.0"
 dependencies = [

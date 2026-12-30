@@ -7,3 +7,5 @@ foresheet-instance 0
 foresheet-instance::target 7
 foresheet-probe::bin/foresheet-probe 2
 foresheet-probe::screen 2
+foresheet-changes 0
+foresheet-changes::changes 7

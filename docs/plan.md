@@ -1,7 +1,7 @@
 # Foresheet: plan
 
-Status: **approved by the owner, 2026-12-30** (draft 3, after a red team of four: section 15). M0 is begun: the gate, reading `FILE:LINE:COLUMN`, and a
-program that shows one file.
+Status: **approved by the owner, 2026-12-30** (draft 3, after a red team of four: section 15). M0 is begun: the gate, reading `FILE:LINE:COLUMN`, a
+program that shows one file, and a probe that times editors. Of M1, the difference between two texts is there.
 
 A text editor for Linux (X11), in Rust. It replaces Mousepad for small, quick edits, shows what changed in git
 as VS Code does, and has Sublime Text's many carets.
@@ -58,14 +58,25 @@ probably in the cache; a key is the median of 200:
 - **In one line of 100 MB** the widget's `line_and_column` takes 344 ms, which the bar would ask for at each move.
 
 **The first program that shows a file,** measured from outside by `foresheet-probe` (2026-12-30): from the start until the text is on the screen, on Xvfb with xfwm4 and
-its compositor, on a shared cloud machine at load 0.5, 10 runs each, taking turns; medians, p95 in brackets, in ms. Mousepad 0.6.1 has its default settings. The
-owner's desktop is still to be measured, and is what goal 2 is about.
+its compositor, on a shared cloud machine at load 0.5, 10 runs each, taking turns; medians, p95 in brackets, in ms. Mousepad 0.6.1 has its default settings.
 
 | | 100 KB | 11 MB |
 |---|---|---|
 | Foresheet, which cannot edit yet | 48 (50) | 99 (117) |
 | Mousepad | 184 (228) | 477 (506) |
 | Mousepad, from a key until it is seen, 40 keys | 25 (26) | 25 (27) |
+
+**On the owner's desktop** (2026-12-30, 20 runs, 100 keys, governor "powersave"), but at a load of 4.2 when opening and 1.6 for the keys, so to be done again at
+rest. Sublime Text was not found.
+
+| | 100 KB | 11 MB |
+|---|---|---|
+| Foresheet, which cannot edit yet | 173 (206), least 131 | 190 (293), least 162 |
+| Mousepad | 413 (537), least 342 | 665 (763), least 543 |
+| Mousepad, a key | 27 (35) | 25 (37) |
+
+11 MB more cost Foresheet 17 ms, so most of its time does not depend on the file. The probe now says when there was a window, which parts what is the window manager's
+from what is ours.
 
 ## 3. Decisions
 
@@ -202,10 +213,12 @@ The gate has a repository with a trap for each of these, one for each way git ca
   process that holds every unsaved text.
 - It looks at the clock as it works. Only the newest text counts, one runs at a time for a document, and for a key only the lines between what is equal at
   the start and at the end are compared.
-- **How it is judged** (owner, 2026-12-30): "0 lines different from `git diff`" was the wrong goal. Several answers are right, git's depends on the
-  user's settings, and `imara-diff` differed from it in 1.7% of 2,916 pairs of files from the owner's repositories. Instead: the markers applied to the old text give the new one,
-  always (property test). And on those pairs the marked lines are the same as with
+- **How it is judged** (owner, 2026-12-30): the markers applied to the old text give the new one, always (property test). And the marked lines are the same as with
   `git diff --no-ext-diff --no-textconv --text -U0 --diff-algorithm=histogram` in 99% of the files, never with more than twice as many lines.
+- **Built, and measured** (2026-12-30) by `crates/changes/examples/agree.rs` on the 4,025 files that the latest commits of the owner's nine repositories changed: the same lines in
+  **99.47%**, in no file more lines than git. Where they differ, both are right, and the lines are another of two equal blocks. A file took 50 microseconds (median; p99
+  0.9 ms, most 7.7). By `examples/large.rs`, on a 2.1 GHz Xeon: one line changed in 1 MB 1.6 ms, in 5 MB 9.5, in 100 MB 157; every tenth line changed in 1 MB 15 ms, in 5 MB 160.
+  That is without the time to copy the text and to draw.
 
 ### Commits made elsewhere
 

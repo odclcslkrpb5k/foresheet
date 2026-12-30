@@ -12,6 +12,7 @@ publish = false
 
 # Every version is an exact `=` pin (TC-3), and a member only inherits them: tools/structure.
 [workspace.dependencies]
+foresheet-changes = { path = "crates/changes" }
 foresheet-instance = { path = "crates/instance" }
 # Windows, the editor, and reading files. Both from one commit.
 paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "2c10f01f1978af41aa9957238c098c7116d3bb9b" }
