@@ -1,13 +1,17 @@
 //! The screen as the X server has it, and a key pressed as by a user.
 
+use std::time::{Duration, Instant};
+
 use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{
-    AtomEnum, ConnectionExt as _, ImageFormat, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MapState,
+    AtomEnum, ConnectionExt as _, CreateWindowAux, ImageFormat, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
+    MapState, PropMode, WindowClass,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
 
-use crate::Failure;
+use crate::{Failure, wait_for};
 
 /// The part of a window that is compared, from its top left: menus and the first lines, which every editor has there. A larger one
 /// takes longer to fetch, and the clock is as coarse as that.
@@ -142,6 +146,34 @@ impl Screen {
             self.x.xtest_fake_input(kind, self.x_code, 0, self.root, 0, 0, 0)?;
         }
         Ok(self.x.sync_now()?)
+    }
+
+    /// Puts up a window with nothing in it, waits until it is on the screen, and takes it away.
+    pub(crate) fn bare_window(&self) -> Result<Duration, Failure> {
+        // As large as Foresheet's.
+        const SIZE: (u16, u16) = (900, 650);
+        let (x, window) = (&self.x, self.x.generate_id()?);
+        let look = CreateWindowAux::new().background_pixel(0);
+        let start = Instant::now();
+        let class = WindowClass::INPUT_OUTPUT;
+        x.create_window(0, window, self.root, 0, 0, SIZE.0, SIZE.1, 0, class, 0, &look)?;
+        for (name, value) in [(AtomEnum::WM_NAME, "bare"), (AtomEnum::WM_CLASS, "bare\0bare\0")] {
+            x.change_property8(
+                PropMode::REPLACE,
+                window,
+                name,
+                AtomEnum::STRING,
+                value.as_bytes(),
+            )?;
+        }
+        x.map_window(window)?;
+        let there = wait_for("a bare window", || {
+            let state = x.get_window_attributes(window)?.reply()?.map_state;
+            Ok((state == MapState::VIEWABLE).then(|| start.elapsed()))
+        })?;
+        x.destroy_window(window)?;
+        self.x.sync_now()?;
+        Ok(there)
     }
 
     /// Ends whichever program has the window.

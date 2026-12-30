@@ -66,17 +66,19 @@ its compositor, on a shared cloud machine at load 0.5, 10 runs each, taking turn
 | Mousepad | 184 (228) | 477 (506) |
 | Mousepad, from a key until it is seen, 40 keys | 25 (26) | 25 (27) |
 
-**On the owner's desktop** (2026-12-30, 20 runs, 100 keys, governor "powersave"), but at a load of 4.2 when opening and 1.6 for the keys, so to be done again at
-rest. Sublime Text was not found.
+**On the owner's desktop** (2026-12-30, 20 runs, 100 keys, governor "powersave", load 1.8 when opening and 1.6 for the keys). Medians, p95 in brackets. *Window* is the median
+until there was one. At a load of 4.2 the medians were nearly the same.
 
-| | 100 KB | 11 MB |
-|---|---|---|
-| Foresheet, which cannot edit yet | 173 (206), least 131 | 190 (293), least 162 |
-| Mousepad | 413 (537), least 342 | 665 (763), least 543 |
-| Mousepad, a key | 27 (35) | 25 (37) |
+| | 100 KB | window | 11 MB | window |
+|---|---|---|---|---|
+| Foresheet, which cannot edit yet | 170 (199), least 125 | 160 | 192 (265), least 158 | 183 |
+| Mousepad | 396 (477), least 340 | 390 | 616 (694), least 519 | 610 |
+| Mousepad, a key | 27 (35) | | 25 (37) | |
 
-11 MB more cost Foresheet 17 ms, so most of its time does not depend on the file. The probe now says when there was a window, which parts what is the window manager's
-from what is ours.
+- **Goal 2 is missed by 30 ms,** and nearly all the time goes before there is a window. In the container the program asks for its window 8 ms after its start. Cartouche found that
+  xfwm4 takes 35 to 40 ms for one on its host. So some 100 ms are not accounted for, and paranoid-ui's notes have the same riddle. `tools/desktop-bench open` now tells each step, and what a
+  bare window takes.
+- 11 MB cost 22 ms more, all of it before the window, as the file is read first.
 
 ## 3. Decisions
 

@@ -35,7 +35,7 @@ plant_sign_is_a_number() { sed -i 's/number.iter().all(u8::is_ascii_digit)/numbe
 plant_column_behind_return() { sed -i "s/line.strip_suffix('.r')/line.strip_suffix('x')/" "$target"; }
 plant_endless_loop() { sed -i 's/^    let is_name = /    while std::hint::black_box(true) {\n        std::hint::spin_loop();\n    }\n&/' "$target"; }
 plant_too_long_is_cut() { sed -i 's/^const MOST: usize = 64 << 20;/const MOST: usize = 65 << 20;/' "$main"; }
-plant_never_shown() { sed -i 's/if self.ends_when_shown => {/if !self.ends_when_shown => {/' "$main"; }
+plant_never_shown() { sed -i 's/if let Some(mut steps) = self.until_shown.take() {/if let Some(mut steps) = self.until_shown.take().filter(|_| false) {/' "$main"; }
 plant_wrong_status() { sed -i 's/ExitCode::FAILURE/ExitCode::from(3)/' "$main"; }
 plant_lost_test() { sed -i '/^fn a_place_is_a_byte_of_the_text/,/^}/d' crates/instance/tests/target.rs; sed -i 'N;/^#\[test\]\n$/d;P;D' crates/instance/tests/target.rs; }
 plant_blank_window_is_done() { sed -i 's/^const PER_THOUSAND: usize = 2;/const PER_THOUSAND: usize = 200;/' crates/probe/src/screen.rs; }

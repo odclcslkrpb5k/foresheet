@@ -126,8 +126,13 @@ fn a_file_is_shown_and_the_time_is_told() {
     let before = now();
     let output = foresheet(&home, &screen.name, &["--until-shown", &place]);
     assert!(output.status.success(), "{}", said(&output));
-    let shown: u128 = String::from_utf8(output.stdout).unwrap().trim().parse().unwrap();
-    assert!((before..=now()).contains(&shown), "{shown}");
+    let printed = String::from_utf8(output.stdout).unwrap();
+    let steps = printed.lines().map(|line| line.split_once(' ').unwrap());
+    let (times, names): (Vec<_>, Vec<_>) =
+        steps.map(|(time, name)| (time.parse::<u128>().unwrap(), name)).unzip();
+    let all = ["started", "file read", "fonts and display", "window asked for", "drawn", "shown"];
+    assert_eq!(names, all);
+    assert!(times.is_sorted() && before <= times[0] && times[5] <= now(), "{printed}");
 }
 
 #[test]

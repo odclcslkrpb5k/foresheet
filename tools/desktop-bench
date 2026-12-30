@@ -48,8 +48,9 @@ if [[ -n $sublime ]]; then
   if pgrep -x sublime_text >/dev/null; then die "Sublime Text is running: close it first"; fi
   editors+=(-- sublime "${alone[@]}" "$sublime" "$file")
 fi
-command -v mousepad >/dev/null || printf 'not found, so not timed: mousepad\n'
-[[ -n $sublime ]] || printf 'not found, so not timed: Sublime Text (subl, or /opt/sublime_text)\n'
+missing=
+command -v mousepad >/dev/null || missing+='mousepad '
+[[ -n $sublime ]] || missing+='Sublime Text (subl, or /opt/sublime_text)'
 ((${#editors[@]})) || die "there is no editor to time"
 
 lines() {
@@ -66,15 +67,29 @@ for ((waited = 0; waited < 240; waited += 10)); do
 done
 if is_busy; then printf 'the load is still %s: the times below are longer than they would be\n' "$(load)"; fi
 
+# Where Foresheet's own time goes: when each step was done, counted from before it was started.
+stages() {
+  local run start
+  for ((run = 0; run < count; run++)); do
+    start=$EPOCHREALTIME
+    "${alone[@]}" "$built/foresheet" --until-shown "$file" | awk -v start="${start/[.,]/}" '{ time = $1; $1 = ""; printf "%d\t%.1f\t%s\n", NR, (time - start) / 1000, $0 }'
+    sleep 0.2
+  done | sort -t$'\t' -k1,1n -k2,2n | awk -F'\t' -v half="$(((count + 1) / 2))" '
+    $1 != step { step = $1; seen = 0 }
+    ++seen == half { printf "  foresheet, median until%-20s %6.1f\n", $3, $2 }'
+}
+
 mkdir -p .cache/desktop-bench
 report=.cache/desktop-bench/$(date +%Y%m%d-%H%M%S)-$mode.txt
 {
   printf 'commit %s, load %s, governor %s\n' "$(git rev-parse --short=12 HEAD)" "$(cut -d' ' -f1-3 /proc/loadavg)" \
     "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo unknown)"
+  if [[ -n $missing ]]; then printf 'not found, so not timed: %s\n' "$missing"; fi
   for size in "100 KB:1300" "11 MB:143000"; do
     lines "${size#*:}" >"$file"
     printf '\n%s, %s\n' "$mode" "${size%:*}"
     "$built/foresheet-probe" "$mode" "$count" foresheet-bench.txt "${editors[@]}"
+    if [[ $mode == open ]]; then stages; fi
   done
 } | tee "$report"
 printf '\nreport: %s\n' "$report"

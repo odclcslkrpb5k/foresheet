@@ -16,8 +16,8 @@ use paranoid_ui_document::Document;
 const USAGE: &str = "\
 usage: foresheet [--until-shown] FILE[:LINE[:COLUMN]]
   Shows a file. It cannot be changed yet.
-  --until-shown  ends once the text is on the screen, and prints when that was: the time of day in
-                 microseconds since 1970";
+  --until-shown  ends once the text is on the screen, and prints when each step until then was done:
+                 the time of day in microseconds since 1970, and the step";
 
 /// The longest file, in bytes: what the toolkit's editor takes. It leaves out what is beyond, so we refuse.
 const MOST: usize = 64 << 20;
@@ -26,12 +26,33 @@ type Failure = Box<dyn std::error::Error>;
 
 #[derive(Clone)]
 enum Message {
-    /// The X server has read the first frame.
+    /// The first frame was handed to the X server.
+    Sent,
+    /// The X server has read it.
     Shown,
 }
 
+/// When each step was done.
+struct Steps(Vec<(&'static str, SystemTime)>);
+
+impl Steps {
+    fn done(&mut self, step: &'static str) {
+        self.0.push((step, SystemTime::now()));
+    }
+
+    fn print(&self) {
+        let mut out = io::stdout().lock();
+        for (step, time) in &self.0 {
+            let time = time.duration_since(UNIX_EPOCH).unwrap_or_default().as_micros();
+            // Whoever asked and does not listen has no use for a failure.
+            drop(writeln!(out, "{time} {step}"));
+        }
+    }
+}
+
 struct Foresheet {
-    ends_when_shown: bool,
+    /// While the first frame is waited for, if that was asked for.
+    until_shown: Option<Steps>,
 }
 
 impl App for Foresheet {
@@ -44,14 +65,18 @@ impl App for Foresheet {
         message: Message,
     ) -> Result<(), UiError> {
         match message {
-            Message::Shown if self.ends_when_shown => {
-                self.ends_when_shown = false;
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-                // Whoever asked and does not listen has no use for a failure.
-                drop(writeln!(io::stdout(), "{}", now.as_micros()));
-                program.quit();
+            Message::Sent => {
+                if let Some(steps) = &mut self.until_shown {
+                    steps.done("drawn");
+                }
             }
-            Message::Shown => {}
+            Message::Shown => {
+                if let Some(mut steps) = self.until_shown.take() {
+                    steps.done("shown");
+                    steps.print();
+                    program.quit();
+                }
+            }
         }
         Ok(())
     }
@@ -75,12 +100,14 @@ fn asked(words: impl Iterator<Item = OsString>) -> Option<Asked> {
     Some(Asked { file: file?, ends_when_shown })
 }
 
-fn show(asked: &Asked) -> Result<(), Failure> {
+fn show(asked: &Asked, mut steps: Steps) -> Result<(), Failure> {
     let target = Target::read(&asked.file, |path| path.symlink_metadata().is_ok());
     let name = target.path.display().to_string();
     let (_, text) = Document::open(&target.path, MOST).map_err(|why| format!("{name}: {why}"))?;
+    steps.done("file read");
     let ends_when_shown = asked.ends_when_shown;
     run(Options::new("foresheet"), |program| {
+        steps.done("fonts and display");
         let window = Window::new(name).size(Size::new(900, 650));
         program.open(window, |ui| {
             let editor = Editor::new()
@@ -97,12 +124,13 @@ fn show(asked: &Asked) -> Result<(), Failure> {
             if ends_when_shown {
                 ui.on_frame(|news| match news {
                     FrameNews::Read { .. } => Some(Message::Shown),
-                    FrameNews::Sent { .. } => None,
+                    FrameNews::Sent { .. } => Some(Message::Sent),
                 });
             }
             ui.focus(editor)
         })?;
-        Ok(Foresheet { ends_when_shown })
+        steps.done("window asked for");
+        Ok(Foresheet { until_shown: ends_when_shown.then_some(steps) })
     })?;
     Ok(())
 }
@@ -113,11 +141,13 @@ fn complain(what: &dyn std::fmt::Display) {
 }
 
 fn main() -> ExitCode {
+    let mut steps = Steps(Vec::new());
+    steps.done("started");
     let Some(asked) = asked(env::args_os().skip(1)) else {
         complain(&USAGE);
         return ExitCode::from(2);
     };
-    match show(&asked) {
+    match show(&asked, steps) {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             complain(&format!("foresheet: {why}"));

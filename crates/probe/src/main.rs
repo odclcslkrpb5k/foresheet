@@ -21,7 +21,8 @@ const USAGE: &str = "\
 usage: foresheet-probe open RUNS TITLE -- NAME COMMAND [ARGUMENT...] [-- NAME COMMAND...]...
        foresheet-probe keys COUNT TITLE -- NAME COMMAND [ARGUMENT...] [-- NAME COMMAND...]...
   Each program has to open a window with TITLE in its title, a file's name say.
-  open  the time until the window looks as it does at rest, the programs taking turns; `window` is
+  open  first a window with nothing in it, which is what the window manager alone takes; then
+        the time until the window looks as it does at rest, the programs taking turns; `window` is
         the median until there was one
   keys  the time from pressing x until the window changes. It types into what it opened";
 
@@ -129,11 +130,19 @@ fn time_to_open(
     Ok((window_there, done))
 }
 
-fn open(editors: &mut [Editor], runs: usize, title: &str, screen: &Screen) -> Result<(), Failure> {
+fn open(
+    editors: &mut [Editor],
+    runs: usize,
+    title: &str,
+    screen: &Screen,
+) -> Result<Vec<Duration>, Failure> {
     let rests: Result<Vec<_>, _> =
         editors.iter().map(|editor| at_rest(editor, title, screen)).collect();
     let rests = rests?;
+    let mut bare = Vec::new();
     for run in 0..runs {
+        bare.push(screen.bare_window()?);
+        sleep(AFTERWARDS);
         let mut turns: Vec<_> = editors.iter_mut().zip(&rests).collect();
         // There and back, so that none is always after the same other.
         if run % 2 == 1 {
@@ -146,7 +155,7 @@ fn open(editors: &mut [Editor], runs: usize, title: &str, screen: &Screen) -> Re
             editor.times.push(time);
         }
     }
-    Ok(())
+    Ok(bare)
 }
 
 fn keys(editor: &mut Editor, count: usize, title: &str, screen: &Screen) -> Result<(), Failure> {
@@ -222,7 +231,10 @@ fn measure(words: &[OsString]) -> Result<(), Failure> {
     let mut editors = editors.filter(|editors| !editors.is_empty()).ok_or(USAGE)?;
     let screen = Screen::new()?;
     if what == "open" {
-        open(&mut editors, count, title, &screen)?;
+        let windows = open(&mut editors, count, title, &screen)?;
+        let name = "(bare window)".to_owned();
+        let bare = Editor { name, command: Vec::new(), times: windows.clone(), windows };
+        editors.insert(0, bare);
     } else if what == "keys" {
         for editor in &mut editors {
             keys(editor, count, title, &screen).map_err(|why| format!("{}: {why}", editor.name))?;
