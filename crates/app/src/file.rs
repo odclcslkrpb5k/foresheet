@@ -1,5 +1,6 @@
 //! An open file: its text, what the disk has of it, and what would be lost. In no window, so that none can take it along.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,7 +35,7 @@ const TO_COMPARE: Duration = Duration::from_secs(1);
 pub(crate) struct FileId(u64);
 
 impl FileId {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         /// The number of the next.
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
@@ -51,6 +52,10 @@ pub(crate) enum About {
     News(Arc<News>),
     /// How to get from the text that had this number to theirs.
     Compared(Arc<Compared>),
+    /// What the disk has, asked for by the user.
+    Reloaded(Arc<Result<FileText, ReadError>>),
+    /// A save would have to write into the file itself.
+    InPlace,
     Recovery(Arc<RecoveryNews>),
 }
 
@@ -85,6 +90,10 @@ pub(crate) enum Notice {
     NotSaved(String),
     /// The encoding lacks a character.
     Unencodable(String),
+    /// It could not be read again.
+    NotRead(String),
+    /// Another tab has the file of that name.
+    IsOpen(String),
     Recovered,
     NoRecovery(String),
 }
@@ -98,6 +107,8 @@ pub(crate) enum Act {
     SaveAnyway,
     Redo,
     SaveUtf8,
+    SaveAs,
+    Reload,
     Dismiss,
 }
 
@@ -132,6 +143,13 @@ impl Notice {
             Self::Unencodable(why) => {
                 (format!("Not saved: {why}."), [("Save as UTF-8", Act::SaveUtf8), dismiss])
             }
+            Self::NotRead(why) => {
+                (format!("Not read again: {why}."), [("Try again", Act::Reload), dismiss])
+            }
+            Self::IsOpen(name) => (
+                format!("Not saved: {name} is open in another tab."),
+                [("Another name", Act::SaveAs), dismiss],
+            ),
             Self::Recovered => (
                 "This was not saved when Foresheet stopped the last time.".into(),
                 [("Save", Act::SaveAnyway), dismiss],
@@ -147,7 +165,8 @@ impl Notice {
 /// A file as a thread has read it, to become a [`File`].
 pub(crate) struct Loaded {
     pub(crate) id: FileId,
-    pub(crate) document: Document,
+    /// None while it has no name.
+    pub(crate) document: Option<Document>,
     encoding: Encoding,
     is_guess: bool,
     over: Over,
@@ -159,29 +178,36 @@ pub(crate) struct Loaded {
 }
 
 impl Loaded {
-    /// Reads a file, or begins one that is not there yet.
-    pub(crate) fn read(path: &Path, proxy: &Proxy<Message>) -> Result<Self, ReadError> {
+    /// Reads a file. With `makes` one that is not there yet is begun.
+    pub(crate) fn read(
+        path: &Path,
+        makes: bool,
+        proxy: &Proxy<Message>,
+    ) -> Result<Self, ReadError> {
         let (document, text) = match Document::open(path, MOST) {
             Ok((document, text)) => (document, Some(text)),
             // In a folder that is there. Otherwise it is a mistake, which is better told now than when it is saved.
-            Err(ReadError::Missing) if path.parent().is_some_and(Path::is_dir) => {
+            Err(ReadError::Missing) if makes && path.parent().is_some_and(Path::is_dir) => {
                 (Document::at(path, MOST), None)
             }
             Err(why) => return Err(why),
         };
-        Ok(Self::new(FileId::new(), document, text.as_ref(), proxy))
+        Ok(Self::new(FileId::new(), Some(document), text.as_ref(), proxy))
+    }
+
+    /// A text that has no file yet.
+    pub(crate) fn untitled(proxy: &Proxy<Message>) -> Self {
+        Self::new(FileId::new(), None, None, proxy)
     }
 
     fn new(
         id: FileId,
-        document: Document,
+        document: Option<Document>,
         text: Option<&FileText>,
         proxy: &Proxy<Message>,
     ) -> Self {
-        let news = proxy.clone();
-        let tell = move |what| drop(news.send(Message::File(id, About::News(Arc::new(what)))));
         // Without a watch, saving still notices.
-        let watch = document.watch(tell).ok();
+        let watch = document.as_ref().and_then(|document| watch(id, document, proxy));
         let (encoding, is_guess) =
             text.map_or_else(Default::default, |text| (text.encoding, text.is_guess));
         let plain = text.map_or("", |text| text.text.as_str());
@@ -200,13 +226,18 @@ impl Loaded {
 
     /// What was not saved when a program stopped. Nothing if it cannot be had now: it stays where it is, for the next time.
     pub(crate) fn recover(left: Left, proxy: &Proxy<Message>) -> Option<Self> {
-        let path = left.kept.path.clone()?;
         let id = FileId::new();
         let (kept, recovery) = left.resume(tell_recovery(id, proxy)).ok()?;
-        let document = Document::at(path, MOST);
-        let text = document.read(None).ok();
+        let document = kept.path.as_ref().map(|path| Document::at(path, MOST));
+        let text = document.as_ref().and_then(|document| document.read(None).ok());
         Some(Self { kept: Some((kept, recovery)), ..Self::new(id, document, text.as_ref(), proxy) })
     }
+}
+
+fn watch(id: FileId, document: &Document, proxy: &Proxy<Message>) -> Option<Watch> {
+    let proxy = proxy.clone();
+    let tell = move |news| drop(proxy.send(Message::File(id, About::News(Arc::new(news)))));
+    document.watch(tell).ok()
 }
 
 fn tell_recovery(id: FileId, proxy: &Proxy<Message>) -> impl FnMut(RecoveryNews) + Send + 'static {
@@ -231,6 +262,8 @@ enum Saving {
     UnderWay,
     /// And another was asked for meanwhile.
     ThenAgain,
+    /// It would write into the file itself, and waits until the recovery copy of this number is on the disk.
+    WaitsForCopy(u64),
 }
 
 pub(crate) struct File {
@@ -238,11 +271,15 @@ pub(crate) struct File {
     pub(crate) text: EditorText,
     /// One that was there when it was opened.
     pub(crate) has_long_line: bool,
-    document: Document,
+    document: Option<Document>,
+    /// What it is called while it has no name.
+    number: usize,
     encoding: Encoding,
     is_guess: bool,
     /// What the next save replaces.
     over: Over,
+    /// What it was before it was saved under another name, until that went well.
+    before: Option<(Option<Document>, Over, Option<Watch>)>,
     disk: Disk,
     saving: Saving,
     /// The user has said to save and close.
@@ -252,13 +289,13 @@ pub(crate) struct File {
     recovery: Option<Recovery>,
     no_recovery: Option<String>,
     proxy: Proxy<Message>,
-    _watch: Option<Watch>,
+    watch: Option<Watch>,
     /// Commands that wait until it is closed.
     pub(crate) waiting: Vec<Arc<Reply>>,
 }
 
 impl File {
-    pub(crate) fn new(loaded: Loaded, proxy: Proxy<Message>) -> Self {
+    pub(crate) fn new(loaded: Loaded, number: usize, proxy: Proxy<Message>) -> Self {
         let Loaded { id, document, encoding, is_guess, over, copy, has_long_line, kept, watch } =
             loaded;
         let mut file = Self {
@@ -266,9 +303,11 @@ impl File {
             text: EditorText::from_copy(copy),
             has_long_line,
             document,
+            number,
             encoding,
             is_guess,
             over,
+            before: None,
             disk: Disk::HasIt,
             saving: Saving::No,
             closes: false,
@@ -276,7 +315,7 @@ impl File {
             recovery: None,
             no_recovery: None,
             proxy,
-            _watch: watch,
+            watch,
             waiting: Vec::new(),
         };
         if let Some((kept, recovery)) = kept {
@@ -292,8 +331,32 @@ impl File {
         file
     }
 
-    pub(crate) fn path(&self) -> &Path {
-        self.document.path()
+    pub(crate) fn path(&self) -> Option<&Path> {
+        self.document.as_ref().map(Document::path)
+    }
+
+    /// The number of a text that has no name.
+    pub(crate) const fn number(&self) -> Option<usize> {
+        if self.document.is_none() { Some(self.number) } else { None }
+    }
+
+    /// What its tab is called.
+    pub(crate) fn name(&self) -> String {
+        match self.path() {
+            Some(path) => path.file_name().unwrap_or(OsStr::new("?")).display().to_string(),
+            None if self.number <= 1 => "Untitled".into(),
+            None => format!("Untitled {}", self.number),
+        }
+    }
+
+    /// With the whole path, if it has one.
+    pub(crate) fn whole_name(&self) -> String {
+        self.path().map_or_else(|| self.name(), |path| path.display().to_string())
+    }
+
+    /// A new one that nobody has typed in.
+    pub(crate) fn is_blank(&self) -> bool {
+        self.document.is_none() && self.text.is_empty() && !self.text.can_undo()
     }
 
     /// Whether closing it would lose something. A new file that nobody has typed in is none.
@@ -324,17 +387,7 @@ impl File {
             }
             return;
         }
-        if self.recovery.is_none() {
-            let made = recovery_folder("foresheet").ok_or_else(|| "there is no home folder".into());
-            let made = made.and_then(|folder| {
-                Recovery::new(&folder, tell_recovery(self.id, &self.proxy))
-                    .map_err(|why| why.to_string())
-            });
-            match made {
-                Ok(recovery) => self.recovery = Some(recovery),
-                Err(why) => self.no_recovery = Some(why),
-            }
-        }
+        self.make_recovery();
         if let Some(recovery) = &self.recovery {
             recovery.changed();
         }
@@ -353,26 +406,80 @@ impl File {
             About::Saved(done) => self.saved(&done, keep),
             About::News(news) => self.news(&news),
             About::Compared(compared) => self.compared(&compared),
+            About::Reloaded(read) => match &*read {
+                Ok(theirs) => self.take(theirs, None),
+                Err(why) => self.notice = Some(Notice::NotRead(why.to_string())),
+            },
+            About::InPlace => self.wait_for_copy(keep),
             About::Recovery(news) => match &*news {
                 RecoveryNews::Wanted => self.keep_copy(),
+                RecoveryNews::Written(number) => {
+                    self.no_recovery = None;
+                    if matches!(self.saving, Saving::WaitsForCopy(wanted) if wanted <= *number) {
+                        self.saving = Saving::No;
+                        self.write_now(keep, true);
+                    }
+                }
                 RecoveryNews::Failed(why) => {
                     self.no_recovery = Some(why.to_string());
+                    // The user has asked for it, and there will be no copy.
+                    if matches!(self.saving, Saving::WaitsForCopy(_)) {
+                        self.saving = Saving::No;
+                        self.write_now(keep, true);
+                    }
                 }
             },
         }
     }
 
-    fn keep_copy(&mut self) {
+    /// What is not saved, to be put together on another thread.
+    fn kept(&self) -> impl FnOnce() -> Kept + Send + use<> {
+        let (path, copy) = (self.path().map(Path::to_owned), self.text.copy());
+        let (encoding, over) = (self.encoding, self.made_from());
+        move || Kept { path, encoding, over, text: copy.to_string() }
+    }
+
+    fn keep_copy(&self) {
         if let Some(recovery) = &self.recovery
             && self.is_unsaved()
         {
-            self.no_recovery = None;
-            recovery.keep(Kept {
-                path: Some(self.path().to_owned()),
-                encoding: self.encoding,
-                over: self.made_from(),
-                text: self.text.copy().to_string(),
-            });
+            recovery.keep(self.kept());
+        }
+    }
+
+    /// The program ends without having asked. What is not saved is on the disk when this comes back, if it can be.
+    pub(crate) fn keep_now(&self) {
+        if let Some(recovery) = &self.recovery
+            && self.is_unsaved()
+        {
+            // There is nobody left to tell. The copy before it is still there.
+            drop(recovery.keep_now(self.kept()()));
+        }
+    }
+
+    /// Writing into the file could leave half of each text. So first a copy of ours is on the disk.
+    fn wait_for_copy(&mut self, keep: impl Fn() -> KeepAlive) {
+        self.make_recovery();
+        if let Some(recovery) = &self.recovery {
+            self.saving = Saving::WaitsForCopy(recovery.keep(self.kept()));
+        } else {
+            self.saving = Saving::No;
+            self.write_now(keep, true);
+        }
+    }
+
+    fn make_recovery(&mut self) {
+        if self.recovery.is_some() {
+            return;
+        }
+        let made = recovery_folder("foresheet").ok_or_else(|| "there is no home folder".into());
+        let made = made.and_then(|folder| {
+            let tell = tell_recovery(self.id, &self.proxy);
+            Recovery::new(&folder, tell).map_err(|why| why.to_string())
+        });
+        match made {
+            Ok(recovery) => self.recovery = Some(recovery),
+            Err(why) => self.no_recovery = Some(why),
         }
     }
 
@@ -380,7 +487,7 @@ impl File {
         if let Over::Version(version) = self.over { Some(version) } else { None }
     }
 
-    /// Ctrl+S.
+    /// Ctrl+S. A text without a name has to be given one first: see `path` and `save_as`.
     pub(crate) fn save(&mut self, keep: impl Fn() -> KeepAlive) {
         if self.disk == Disk::HasLater {
             // The notice asks, and its button saves.
@@ -394,19 +501,67 @@ impl File {
         }
     }
 
-    fn write(&mut self, keep: impl Fn() -> KeepAlive) {
+    /// Saves it under another name, which is its own from then on if that goes well. `replaces` says that the user wants the file gone that is
+    /// there.
+    pub(crate) fn save_as(&mut self, path: PathBuf, replaces: bool, keep: impl Fn() -> KeepAlive) {
         if self.saving != Saving::No {
-            self.saving = Saving::ThenAgain;
+            self.not_saved(Notice::NotSaved("the last save is still under way".into()));
             return;
         }
-        let (copy, document, proxy) = (self.text.copy(), self.document.clone(), self.proxy.clone());
+        let document = Document::at(path, MOST);
+        let watch = watch(self.id, &document, &self.proxy);
+        let over = if replaces { Over::Whatever } else { Over::Nothing };
+        self.before = Some((
+            self.document.replace(document),
+            std::mem::replace(&mut self.over, over),
+            std::mem::replace(&mut self.watch, watch),
+        ));
+        self.notice = None;
+        self.write(keep);
+    }
+
+    pub(crate) fn is_open_elsewhere(&mut self, name: &str) {
+        self.not_saved(Notice::IsOpen(name.into()));
+    }
+
+    /// Reads it again, whatever is here. That is a step to undo.
+    pub(crate) fn reload(&mut self) {
+        let Some(document) = self.document.clone() else { return };
+        let (id, proxy) = (self.id, self.proxy.clone());
+        let read = move || {
+            let read = Arc::new(document.read(None));
+            drop(proxy.send(Message::File(id, About::Reloaded(read))));
+        };
+        if let Err(why) = thread::Builder::new().name("read".into()).spawn(read) {
+            self.notice = Some(Notice::NotRead(why.to_string()));
+        }
+    }
+
+    fn write(&mut self, keep: impl Fn() -> KeepAlive) {
+        self.write_now(keep, false);
+    }
+
+    /// `has_copy` says that a recovery copy is on the disk, or that there can be none.
+    fn write_now(&mut self, keep: impl Fn() -> KeepAlive, has_copy: bool) {
+        if self.saving != Saving::No {
+            if self.saving == Saving::UnderWay {
+                self.saving = Saving::ThenAgain;
+            }
+            return;
+        }
+        let Some(document) = self.document.clone() else { return };
+        let (copy, proxy) = (self.text.copy(), self.proxy.clone());
         let (id, encoding, over, keep) = (self.id, self.encoding, self.over, keep());
         let write = move || {
-            let result = document.save(&copy.to_string(), encoding, over);
-            let is_other = matches!(result, Err(SaveError::Changed | SaveError::Exists));
-            let theirs = if is_other { document.read(None).ok().map(Arc::new) } else { None };
-            let done = Done { version: copy.version(), result, theirs };
-            drop(proxy.send(Message::File(id, About::Saved(Arc::new(done)))));
+            let about = if !has_copy && document.in_place().is_ok_and(|why| why.is_some()) {
+                About::InPlace
+            } else {
+                let result = document.save(&copy.to_string(), encoding, over);
+                let is_other = matches!(result, Err(SaveError::Changed | SaveError::Exists));
+                let theirs = if is_other { document.read(None).ok().map(Arc::new) } else { None };
+                About::Saved(Arc::new(Done { version: copy.version(), result, theirs }))
+            };
+            drop(proxy.send(Message::File(id, about)));
             drop(keep);
         };
         match thread::Builder::new().name("save".into()).spawn(write) {
@@ -418,6 +573,10 @@ impl File {
     fn not_saved(&mut self, notice: Notice) {
         self.notice = Some(notice);
         self.closes = false;
+        if let Some((document, over, watch)) = self.before.take() {
+            // It keeps the name that it had.
+            (self.document, self.over, self.watch) = (document, over, watch);
+        }
     }
 
     fn saved(&mut self, done: &Done, keep: impl Fn() -> KeepAlive) {
@@ -425,6 +584,7 @@ impl File {
         self.saving = Saving::No;
         match &done.result {
             Ok(saved) => {
+                self.before = None;
                 self.over = Over::Version(saved.version);
                 self.text.saved(done.version);
                 (self.disk, self.notice) = (Disk::HasIt, None);
@@ -433,6 +593,17 @@ impl File {
                     self.write(keep);
                 }
             }
+            // It keeps the name that it had, so nothing can be offered that is about the other file.
+            Err(why) if self.before.is_some() => self.not_saved(match why {
+                SaveError::Unencodable(_) => Notice::Unencodable(why.to_string()),
+                SaveError::Changed
+                | SaveError::Gone
+                | SaveError::Exists
+                | SaveError::ReadOnly
+                | SaveError::NotAFile
+                | SaveError::Io(_)
+                | SaveError::Damaged(_) => Notice::NotSaved(why.to_string()),
+            }),
             Err(SaveError::Gone) => {
                 (self.disk, self.over) = (Disk::Gone, Over::Nothing);
                 self.not_saved(Notice::Gone);
@@ -554,7 +725,12 @@ impl File {
                 self.write(keep);
             }
             // Redoing is the editor's: the program does it, and then nothing is unsaved.
-            (Act::Redo | Act::Dismiss, _) => self.notice = None,
+            // And a new name is asked for by the program.
+            (Act::Redo | Act::SaveAs | Act::Dismiss, _) => self.notice = None,
+            (Act::Reload, _) => {
+                self.notice = None;
+                self.reload();
+            }
         }
     }
 

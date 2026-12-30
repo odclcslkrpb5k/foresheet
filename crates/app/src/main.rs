@@ -5,7 +5,9 @@
 
 mod command;
 mod file;
+mod pane;
 mod program;
+mod remembered;
 mod steps;
 mod window;
 
@@ -17,9 +19,9 @@ use std::process::ExitCode;
 use steps::Steps;
 
 const USAGE: &str = "\
-usage: foresheet [--new-window] [--wait] [--] FILE[:LINE[:COLUMN]]...
+usage: foresheet [--new-window] [--wait] [--] [FILE[:LINE[:COLUMN]]...]
   Edits files, each in a tab of the window that was used last. One that is not there yet is made
-  when it is saved.
+  when it is saved. Without any, a new text is begun, or the window that is open comes forward.
   --new-window   in a window of their own
   --wait         ends when all of them were closed, and not before; with an error if Foresheet
                  ended otherwise. For programs that have a text edited, as git
@@ -66,7 +68,8 @@ impl Line {
                 _ => line.files.push(word),
             }
         }
-        (!line.files.is_empty()).then_some(line)
+        // Nobody could close what was not opened.
+        (!line.files.is_empty() || !line.waits).then_some(line)
     }
 }
 

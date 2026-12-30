@@ -12,8 +12,8 @@ In priority order, it aims for:
 4. **Showing what changed in git,** rightly and as it happens.
 5. **Large files** that stay usable.
 
-**Status: begun.** It opens, edits and saves files in tabs, finds and replaces, takes in what other programs write, and has what was not saved again after a crash. There is no menu yet, no "save as", no git and no
-colours. [The plan](docs/plan.md) has the design, the milestones, and what is still open.
+**Status: begun.** It is a plain editor by now: tabs that move between windows, find and replace, a menu, what other programs write, and what was not saved is there again after a crash. There is
+no git and no colours yet. [The plan](docs/plan.md) has the design, the milestones, and what is still open.
 
 It follows the [Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typescript) and is built on
 [paranoid-ui](https://github.com/odclcslkrpb5k/paranoid-ui).
@@ -29,10 +29,15 @@ edited, as git: `git config core.editor 'foresheet --wait'`.
 
 | Keys | |
 |---|---|
-| Ctrl+S | save |
-| Ctrl+W | close the tab |
+| F10, or the button at the bottom left | the menu, which shows most of these |
+| Ctrl+N, Ctrl+Shift+N, Ctrl+O | a new text, a new window, open |
+| Ctrl+S, Ctrl+Shift+S | save, save as |
+| Ctrl+W, Ctrl+Shift+W | close the tab, the window |
 | Ctrl+F, F3, Shift+F3, Escape | find and replace, the next, the one before, close the bar |
+| Ctrl+G | go to a line |
 | Ctrl+Z, Ctrl+Shift+Z | undo, redo |
+
+A tab can be dragged into another window, or out into one of its own. How texts are shown and which files were open last is in `~/.local/state/foresheet/remembered`.
 
 Files are saved by Ctrl+S only. What is not saved is copied to `~/.local/state/foresheet/recovery` two seconds after the last key, for this user's eyes only, and is removed once it is saved or
 closed. A file that another program changes is read again at once if nothing here is unsaved, as one step to undo; otherwise a bar asks.

@@ -1,25 +1,29 @@
 //! The program that has the windows: which files are open, in which tabs, and who waits for them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::env;
 use std::fs;
+use std::num::NonZeroUsize;
 use std::os::unix::fs::MetadataExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use foresheet_instance::{Ask, Claim, Home, Knock, Place, Reply, Target, leave_session, serve};
 use paranoid_ui::{
-    App, Dialog, Editor, Finding, FrameNews, KeepAlive, Options, Program, Proxy, TabId, UiError,
+    App, Button, Dialog, Editor, EditorPlace, Entry, FileAnswer, FileDialog, FileEvent,
+    FileRequest, FrameNews, Id, KeepAlive, Label, Options, Program, Proxy, Row, TabId, UiError,
     Window, WindowId, run,
 };
 use paranoid_ui_document::{Found, recovery_folder};
 
 use crate::Failure;
 use crate::file::{About, Act, File, FileId, Loaded, MOST, Paths};
+use crate::pane::{self, Around, Do, act, go_to};
+use crate::remembered::Remembered;
 use crate::steps::Steps;
-use crate::window::{Frame, Tab, act, go_to, name};
+use crate::window::{Frame, Tab};
 
 /// How long a program that was started waits for the command that started it, before it takes that for gone.
 const FIRST: Duration = Duration::from_secs(10);
@@ -33,23 +37,28 @@ pub(crate) enum Message {
     /// No command came.
     NobodyCame,
     File(FileId, About),
-    /// The user has typed.
-    Edited(FileId),
-    /// The caret has gone elsewhere.
-    Moved,
-    Save,
-    /// A button of the notice, from the left.
-    Act(usize),
-    OpenFind,
-    Find(Finding),
+    /// Something is to be done with a document.
+    Do(FileId, Do),
+    /// The same by a key, with the one that is seen.
+    Key(Do),
+    /// Something is to be done with the window.
+    Around(Around),
     Selected(TabId),
     CloseTab(TabId),
-    CloseSelected,
-    CloseWindow,
+    /// It was pulled out of its window.
+    TabOut(TabId),
+    /// It was pulled out of another window into this one, before the tab of that number.
+    TabCame(TabId, usize),
     /// The answer to what is to become of these.
     Close(Arc<[FileId]>, Unsaved),
+    /// The dialog that asks for a file.
+    Asked(FileEvent),
+    /// The line to go to was typed.
+    Go,
     /// A window has gone, with all its tabs.
     WindowClosed,
+    /// A question was answered with nothing to do.
+    Nothing,
     /// The first frame was handed to the X server.
     Sent,
     /// The X server has read it.
@@ -65,14 +74,21 @@ pub(crate) enum Unsaved {
 }
 
 /// Files that are wanted, and those that were not saved the last time.
+#[derive(Default)]
 pub(crate) struct Wanted {
     recovered: Vec<Loaded>,
     files: Vec<(What, Option<Place>)>,
     /// Why others are not among them, a line for each.
     failed: Vec<String>,
     new_window: bool,
-    /// Nobody, if this program was given the files itself.
-    reply: Option<Arc<Reply>>,
+    /// Who asks, if that is a command.
+    command: Option<Command>,
+}
+
+struct Command {
+    reply: Arc<Reply>,
+    /// By which the desktop knows that the user asked for this.
+    token: Option<String>,
 }
 
 enum What {
@@ -82,12 +98,26 @@ enum What {
 
 type SharedPaths = Arc<Mutex<Paths>>;
 
+/// What the dialog that is open asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AsksFor {
+    Files,
+    /// The name that a file is to have.
+    NameOf(FileId),
+}
+
 struct Foresheet {
     proxy: Proxy<Message>,
     files: BTreeMap<FileId, File>,
     tabs: Vec<Tab>,
     paths: SharedPaths,
     windows: BTreeMap<WindowId, Frame>,
+    look: Remembered,
+    asks: Option<(FileDialog<Message>, AsksFor)>,
+    /// Files that have to be given a name, one after the other.
+    to_name: VecDeque<FileId>,
+    /// The window that asks for a line, what is typed there, and the file.
+    goes: Option<(WindowId, Id<Entry<Message>>, FileId)>,
     /// Until the first files are there: without it a program without a window ends.
     first: Option<KeepAlive>,
     /// While the first frame is waited for, if that was asked for.
@@ -127,14 +157,15 @@ fn hear(program: &Program<Message>, claim: Claim, paths: &SharedPaths) -> std::i
             };
             let recovered =
                 if std::mem::take(&mut *is_first) { recover(&opens) } else { Vec::new() };
+            let token = String::from_utf8(ask.token).ok().filter(|token| !token.is_empty());
+            let command = Command { reply: Arc::new(reply), token };
             let wanted = Wanted {
                 recovered,
                 new_window: ask.new_window,
-                reply: Some(Arc::new(reply)),
-                files: Vec::new(),
-                failed: Vec::new(),
+                command: Some(command),
+                ..Wanted::default()
             };
-            let wanted = read(wanted, ask.targets, &paths, &opens);
+            let wanted = read(wanted, ask.targets, true, &paths, &opens);
             drop(opens.send(Message::Open(Arc::new(Mutex::new(Some(wanted))))));
         },
     )?;
@@ -153,16 +184,14 @@ pub(crate) fn alone(targets: Vec<Target>, until_shown: Option<Steps>) -> Result<
     let ran = run(Options::new("foresheet"), |program| {
         steps.done("fonts and display");
         let mut foresheet = Foresheet::new(program);
-        let wanted = Wanted {
-            recovered: if measures { Vec::new() } else { recover(&foresheet.proxy) },
-            files: Vec::new(),
-            failed: Vec::new(),
-            new_window: true,
-            reply: None,
-        };
-        let wanted = read(wanted, targets, &foresheet.paths, &foresheet.proxy);
+        let recovered = if measures { Vec::new() } else { recover(&foresheet.proxy) };
+        let wanted = Wanted { recovered, new_window: true, ..Wanted::default() };
+        let mut wanted = read(wanted, targets, true, &foresheet.paths, &foresheet.proxy);
         steps.done("file read");
-        failed.clone_from(&wanted.failed);
+        failed = std::mem::take(&mut wanted.failed);
+        if !failed.is_empty() && wanted.files.is_empty() && wanted.recovered.is_empty() {
+            return Ok(foresheet);
+        }
         let window = foresheet.open(program, wanted)?;
         if measures {
             steps.done("window asked for");
@@ -190,21 +219,23 @@ fn recover(proxy: &Proxy<Message>) -> Vec<Loaded> {
     left.into_iter().filter_map(|left| Loaded::recover(left, proxy)).collect()
 }
 
-/// Reads what is wanted, but for what is open already. For a thread that may wait.
+/// Reads what is wanted, but for what is open already. With `makes`, what is not there yet is begun. For a thread that may wait.
 fn read(
     mut wanted: Wanted,
     targets: Vec<Target>,
+    makes: bool,
     paths: &SharedPaths,
     proxy: &Proxy<Message>,
 ) -> Wanted {
     // If a thread has failed while it had them, a file may be opened twice. Saving notices.
     let mut open = paths.lock().map(|paths| paths.clone()).unwrap_or_default();
-    open.extend(wanted.recovered.iter().map(|file| (file.id, file.document.path().to_owned())));
+    let path = |file: &Loaded| Some((file.id, file.document.as_ref()?.path().to_owned()));
+    open.extend(wanted.recovered.iter().filter_map(path));
     for target in targets {
         let known = open.iter().find(|(_, path)| is_same(path, &target.path));
         let what = match known {
             Some((id, _)) => What::IsOpen(*id),
-            None => match Loaded::read(&target.path, proxy) {
+            None => match Loaded::read(&target.path, makes, proxy) {
                 Ok(loaded) => {
                     open.push((loaded.id, target.path));
                     What::Read(Box::new(loaded))
@@ -235,7 +266,6 @@ impl App for Foresheet {
         from: Option<WindowId>,
         message: Message,
     ) -> Result<(), UiError> {
-        let selected = from.and_then(|window| self.selected_in(program, window));
         match message {
             Message::Knock(knock) => knock.answer(),
             Message::Open(wanted) => {
@@ -246,70 +276,35 @@ impl App for Foresheet {
             }
             Message::NobodyCame => self.first = None,
             Message::File(id, about) => self.heard(program, id, about)?,
-            Message::Edited(id) => self.heard(program, id, About::Edited)?,
-            Message::Moved => {
-                if let Some(tab) = selected
-                    && let (Some(file), Some(frame)) =
-                        (self.files.get(&tab.file), self.windows.get(&tab.window))
-                    && let Some(ui) = program.window(tab.window)
-                {
-                    frame.tell_place(ui, &tab, file)?;
+            Message::Do(id, what) => self.act(program, id, what)?,
+            Message::Key(what) => {
+                if let Some(id) = from.and_then(|window| self.seen_in(program, window)) {
+                    self.act(program, id, what)?;
                 }
             }
-            Message::Save => {
-                if let Some(file) = selected.and_then(|tab| self.files.get_mut(&tab.file)) {
-                    file.save(|| program.keep_alive());
-                    let id = file.id;
-                    self.tell(program, id)?;
-                }
-            }
-            Message::Act(button) => {
-                if let Some(tab) = selected {
-                    self.act(program, tab, button)?;
-                }
-            }
-            Message::OpenFind => {
-                if let Some((tab, frame, ui)) = self.at(program, selected) {
-                    frame.find.open(ui, tab.editor)?;
-                }
-            }
-            Message::Find(what) => {
-                if let Some((tab, frame, ui)) = self.at(program, selected) {
-                    match what {
-                        Finding::Close => {
-                            frame.find.close(ui, tab.editor)?;
-                            ui.focus(tab.editor)?;
-                        }
-                        Finding::Changed
-                        | Finding::Previous
-                        | Finding::Next
-                        | Finding::Replace
-                        | Finding::ReplaceAll => frame.find.act(ui, tab.editor, what)?,
-                    }
+            Message::Around(what) => {
+                if let Some(window) = from {
+                    self.around(program, window, what)?;
                 }
             }
             Message::Selected(tab) => self.selected(program, tab)?,
             Message::CloseTab(tab) => {
-                let file = self.tabs.iter().find(|one| one.id == tab).map(|tab| tab.file);
+                let file = self.tabs.iter().find(|one| one.id == tab).map(|tab| tab.pane.file);
                 self.ask_to_close(program, from, file.into_iter().collect())?;
             }
-            Message::CloseSelected => {
-                self.ask_to_close(
-                    program,
-                    from,
-                    selected.map(|tab| tab.file).into_iter().collect(),
-                )?;
-            }
-            Message::CloseWindow => {
-                let files = self.tabs.iter().filter(|tab| Some(tab.window) == from);
-                self.ask_to_close(program, from, files.map(|tab| tab.file).collect())?;
+            Message::TabOut(tab) => self.move_tab(program, tab, None)?,
+            Message::TabCame(tab, before) => {
+                self.move_tab(program, tab, from.map(|window| (window, before)))?;
             }
             Message::Close(files, unsaved) => self.close_all(program, &files, unsaved)?,
+            Message::Asked(event) => self.answered(program, event)?,
+            Message::Go => self.go(program)?,
             Message::WindowClosed => {
                 if let Some(window) = from {
                     self.windows.remove(&window);
                 }
             }
+            Message::Nothing => {}
             Message::Sent => {
                 if let Some(steps) = &mut self.until_shown {
                     steps.done("drawn");
@@ -327,8 +322,17 @@ impl App for Foresheet {
     }
 }
 
+impl Drop for Foresheet {
+    /// The program ends, and if the user had closed the files there would be none: the X server has gone, as at the end of a session, say.
+    fn drop(&mut self) {
+        for file in self.files.values() {
+            file.keep_now();
+        }
+    }
+}
+
 /// A tab with its window.
-type At<'p> = (Tab, Frame, &'p mut paranoid_ui::Ui<Message>);
+type At<'a> = (&'a Tab, Frame, &'a mut paranoid_ui::Ui<Message>);
 
 impl Foresheet {
     fn new(program: &Program<Message>) -> Self {
@@ -338,33 +342,35 @@ impl Foresheet {
             tabs: Vec::new(),
             paths: SharedPaths::default(),
             windows: BTreeMap::new(),
+            look: Remembered::load(),
+            asks: None,
+            to_name: VecDeque::new(),
+            goes: None,
             first: None,
             until_shown: None,
         }
     }
 
-    /// The tab that is seen in a window.
-    fn selected_in(&self, program: &mut Program<Message>, window: WindowId) -> Option<Tab> {
+    /// The document that is seen in a window.
+    fn seen_in(&self, program: &mut Program<Message>, window: WindowId) -> Option<FileId> {
         let bar = self.windows.get(&window)?.bar;
         let selected = program.window(window)?.selected_tab(bar).ok()??;
-        self.tabs.iter().find(|tab| tab.id == selected).copied()
+        self.tabs.iter().find(|tab| tab.id == selected).map(|tab| tab.pane.file)
     }
 
-    fn at<'p>(&self, program: &'p mut Program<Message>, tab: Option<Tab>) -> Option<At<'p>> {
-        let tab = tab?;
+    fn tab_of(&self, file: FileId) -> Option<&Tab> {
+        self.tabs.iter().find(|tab| tab.pane.file == file)
+    }
+
+    fn at<'a>(&'a self, program: &'a mut Program<Message>, file: FileId) -> Option<At<'a>> {
+        let tab = self.tab_of(file)?;
         Some((tab, *self.windows.get(&tab.window)?, program.window(tab.window)?))
     }
 
-    fn tab_of(&self, file: FileId) -> Option<Tab> {
-        self.tabs.iter().find(|tab| tab.file == file).copied()
-    }
-
     /// Shows what is now to be said of a file.
-    fn tell(&self, program: &mut Program<Message>, file: FileId) -> Result<(), UiError> {
-        if let Some((tab, frame, ui)) = self.at(program, self.tab_of(file))
-            && let Some(file) = self.files.get(&file)
-        {
-            frame.tell(ui, &tab, file)?;
+    fn tell(&self, program: &mut Program<Message>, id: FileId) -> Result<(), UiError> {
+        if let (Some((tab, frame, ui)), Some(file)) = (self.at(program, id), self.files.get(&id)) {
+            frame.tell(ui, tab, file)?;
         }
         Ok(())
     }
@@ -377,32 +383,326 @@ impl Foresheet {
     ) -> Result<(), UiError> {
         // One that was closed meanwhile has no more to hear.
         let Some(file) = self.files.get_mut(&id) else { return Ok(()) };
+        let before = file.path().map(Path::to_owned);
         file.hear(about, || program.keep_alive());
-        if file.closes && !file.is_unsaved() {
+        let now = file.path().map(Path::to_owned);
+        let is_done = file.closes && !file.is_unsaved();
+        if now != before {
+            // A save under another name went wrong, and it has its old one again.
+            self.tell_paths();
+        }
+        if is_done {
             return self.close(program, id);
         }
         self.tell(program, id)
     }
 
-    fn act(
+    /// Does something with a document.
+    fn act(&mut self, program: &mut Program<Message>, id: FileId, what: Do) -> Result<(), UiError> {
+        match what {
+            Do::Edited => return self.heard(program, id, About::Edited),
+            Do::Moved => {
+                if let (Some((tab, _, ui)), Some(file)) =
+                    (self.at(program, id), self.files.get(&id))
+                {
+                    tab.pane.tell_place(ui, file)?;
+                }
+            }
+            Do::Act(button) => return self.press(program, id, button),
+            Do::Menu => self.open_menu(program, id)?,
+            Do::Save => return self.save(program, id),
+            Do::SaveAs => {
+                self.to_name.push_back(id);
+                return self.ask_for_name(program);
+            }
+            Do::Reload => {
+                if let Some(file) = self.files.get_mut(&id) {
+                    file.reload();
+                }
+            }
+            Do::OpenFind => {
+                if let Some((tab, _, ui)) = self.at(program, id) {
+                    tab.pane.open_find(ui)?;
+                }
+            }
+            Do::Find(what) => {
+                if let Some((tab, _, ui)) = self.at(program, id) {
+                    tab.pane.find(ui, what)?;
+                }
+            }
+            Do::GoToLine => self.ask_for_line(program, id)?,
+            Do::Wrap => {
+                self.look.wraps = !self.look.wraps;
+                self.set_look(program)?;
+            }
+            Do::Numbers => {
+                self.look.numbers = !self.look.numbers;
+                self.set_look(program)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Does something with a window, or with what is seen in it.
+    fn around(
         &mut self,
         program: &mut Program<Message>,
-        tab: Tab,
+        window: WindowId,
+        what: Around,
+    ) -> Result<(), UiError> {
+        let seen = self.seen_in(program, window);
+        match what {
+            Around::New => {
+                let loaded = Loaded::untitled(&self.proxy);
+                self.add(program, loaded, Some(window))?;
+            }
+            Around::NewWindow => {
+                let loaded = Loaded::untitled(&self.proxy);
+                self.add(program, loaded, None)?;
+            }
+            Around::Open => {
+                let mut request = FileRequest::open_several().follows(window);
+                let path = seen.and_then(|id| self.files.get(&id)?.path());
+                if let Some(folder) = path.and_then(Path::parent) {
+                    request = request.folder(folder);
+                }
+                self.ask(program, request, AsksFor::Files)?;
+            }
+            Around::Recent(at) => {
+                let path = self.look.recent.get(at).cloned();
+                self.open_paths(path.into_iter().collect());
+            }
+            Around::SaveAll => {
+                let unsaved = self.files.values().filter(|file| file.is_unsaved());
+                for id in unsaved.map(|file| file.id).collect::<Vec<_>>() {
+                    self.save(program, id)?;
+                }
+            }
+            Around::CloseTab => {
+                self.ask_to_close(program, Some(window), seen.into_iter().collect())?;
+            }
+            Around::ToNewWindow => {
+                if let Some(tab) = seen.and_then(|id| self.tab_of(id)).map(|tab| tab.id) {
+                    self.move_tab(program, tab, None)?;
+                }
+            }
+            Around::CloseWindow => {
+                let files = self.tabs.iter().filter(|tab| tab.window == window);
+                self.ask_to_close(program, Some(window), files.map(|tab| tab.pane.file).collect())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn open_menu(&self, program: &mut Program<Message>, id: FileId) -> Result<(), UiError> {
+        let (Some((tab, _, ui)), Some(file)) = (self.at(program, id), self.files.get(&id)) else {
+            return Ok(());
+        };
+        let own = self.tabs.iter().filter(|other| other.window == tab.window);
+        let window = pane::Window {
+            has_several_tabs: own.count() > 1,
+            has_unsaved: self.files.values().any(File::is_unsaved),
+        };
+        tab.pane.open_menu(ui, file, &self.look, Some(window))
+    }
+
+    /// Shows all texts as is wanted now, and remembers that.
+    fn set_look(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        self.look.keep();
+        for tab in &mut self.tabs {
+            let (Some(ui), Some(file)) =
+                (program.window(tab.window), self.files.get(&tab.pane.file))
+            else {
+                continue;
+            };
+            tab.pane.set_look(ui, file, &self.look)?;
+        }
+        for window in self.windows.keys().copied().collect::<Vec<_>>() {
+            if let Some(id) = self.seen_in(program, window)
+                && let Some((tab, _, ui)) = self.at(program, id)
+            {
+                ui.focus(tab.pane.editor)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A button of a notice.
+    fn press(
+        &mut self,
+        program: &mut Program<Message>,
+        id: FileId,
         button: usize,
     ) -> Result<(), UiError> {
-        let Some(file) = self.files.get_mut(&tab.file) else { return Ok(()) };
-        let Some(what) = act(file, button) else { return Ok(()) };
+        let Some(what) = self.files.get(&id).and_then(|file| act(file, button)) else {
+            return Ok(());
+        };
         if what == Act::Redo
-            && let Some(ui) = program.window(tab.window)
+            && let Some((tab, _, ui)) = self.at(program, id)
         {
-            ui.update_view(tab.editor, Editor::redo)?;
+            ui.update_view(tab.pane.editor, Editor::redo)?;
+        }
+        let Some(file) = self.files.get_mut(&id) else { return Ok(()) };
+        if what == Act::Redo {
             file.hear(About::Edited, || program.keep_alive());
         }
+        // A text without a name, which was recovered, say.
+        let needs_name = file.path().is_none() && matches!(what, Act::SaveAnyway | Act::SaveUtf8);
         file.act(what, || program.keep_alive());
-        if let Some(ui) = program.window(tab.window) {
-            ui.focus(tab.editor)?;
+        if let Some((tab, _, ui)) = self.at(program, id) {
+            ui.focus(tab.pane.editor)?;
         }
-        self.tell(program, tab.file)
+        self.tell(program, id)?;
+        if needs_name || what == Act::SaveAs {
+            self.to_name.push_back(id);
+            self.ask_for_name(program)?;
+        }
+        Ok(())
+    }
+
+    fn save(&mut self, program: &mut Program<Message>, id: FileId) -> Result<(), UiError> {
+        let Some(file) = self.files.get_mut(&id) else { return Ok(()) };
+        if file.path().is_none() {
+            self.to_name.push_back(id);
+            return self.ask_for_name(program);
+        }
+        file.save(|| program.keep_alive());
+        self.tell(program, id)
+    }
+
+    /// Opens a dialog, unless one is open: that comes forward.
+    fn ask(
+        &mut self,
+        program: &mut Program<Message>,
+        request: FileRequest,
+        what: AsksFor,
+    ) -> Result<(), UiError> {
+        if self.asks.is_none() {
+            let dialog = request.start(program, Message::Asked)?;
+            self.asks = dialog.map(|dialog| (dialog, what));
+        }
+        Ok(())
+    }
+
+    /// Asks for a name for the next that needs one.
+    fn ask_for_name(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        while self.asks.is_none()
+            && let Some(id) = self.to_name.pop_front()
+        {
+            let (Some(tab), Some(file)) = (self.tab_of(id), self.files.get(&id)) else { continue };
+            let (window, tab) = (tab.window, tab.id);
+            let name =
+                if file.path().is_some() { file.name() } else { format!("{}.txt", file.name()) };
+            let mut request = FileRequest::save(name).follows(window);
+            if let Some(folder) = file.path().and_then(Path::parent) {
+                request = request.folder(folder);
+            }
+            // The user sees which it is about.
+            if let Some((tab, frame, ui)) = self.at(program, id) {
+                ui.select_tab(frame.bar, tab.id)?;
+            }
+            self.selected(program, tab)?;
+            self.ask(program, request, AsksFor::NameOf(id))?;
+        }
+        Ok(())
+    }
+
+    /// Something has happened in the dialog.
+    fn answered(
+        &mut self,
+        program: &mut Program<Message>,
+        event: FileEvent,
+    ) -> Result<(), UiError> {
+        let Some((dialog, what)) = &mut self.asks else { return Ok(()) };
+        let (answer, what) = (dialog.update(program, event)?, *what);
+        if answer == FileAnswer::Waiting {
+            return Ok(());
+        }
+        self.asks = None;
+        match (answer, what) {
+            (FileAnswer::Open(paths), AsksFor::Files) => self.open_paths(paths),
+            (FileAnswer::Save { path, replaces }, AsksFor::NameOf(id)) => {
+                let other = self.files.values().find(|file| {
+                    file.id != id && file.path().is_some_and(|known| is_same(known, &path))
+                });
+                let other = other.map(File::name);
+                if let Some(file) = self.files.get_mut(&id) {
+                    match other {
+                        Some(name) => file.is_open_elsewhere(&name),
+                        // Its own name again is a save like any other, which asks if somebody else has written it.
+                        None if file.path() == Some(&path) => file.save(|| program.keep_alive()),
+                        None => {
+                            file.save_as(path.clone(), replaces, || program.keep_alive());
+                            self.remember(&path);
+                        }
+                    }
+                }
+                self.tell_paths();
+                self.tell(program, id)?;
+            }
+            (FileAnswer::Cancelled, AsksFor::NameOf(id)) => {
+                if let Some(file) = self.files.get_mut(&id) {
+                    file.closes = false;
+                }
+            }
+            (
+                FileAnswer::Waiting
+                | FileAnswer::Cancelled
+                | FileAnswer::Open(_)
+                | FileAnswer::Save { .. },
+                _,
+            ) => {}
+        }
+        self.ask_for_name(program)
+    }
+
+    /// Opens files that the user has chosen here. They are read on a thread.
+    fn open_paths(&self, files: Vec<PathBuf>) {
+        if files.is_empty() {
+            return;
+        }
+        let (paths, proxy) = (Arc::clone(&self.paths), self.proxy.clone());
+        let targets = files.into_iter().map(|path| Target { path, place: None }).collect();
+        let open = move || {
+            let wanted = read(Wanted::default(), targets, false, &paths, &proxy);
+            drop(proxy.send(Message::Open(Arc::new(Mutex::new(Some(wanted))))));
+        };
+        // Without a thread nothing happens, and the user tries again.
+        drop(thread::Builder::new().name("open".into()).spawn(open));
+    }
+
+    fn ask_for_line(&mut self, program: &mut Program<Message>, id: FileId) -> Result<(), UiError> {
+        let (Some(tab), Some(file)) = (self.tab_of(id), self.files.get(&id)) else { return Ok(()) };
+        let last = file.text.copy().lines();
+        let window = Window::new("Go to Line").follows(tab.window).modal();
+        let opened = program.open(window, |ui| {
+            let row = ui.add(ui.root(), Row::new())?;
+            ui.add(row, Label::new(format!("Line (1 to {last})")))?;
+            let line = ui.add_expanding(row, Entry::new().on_submit(Message::Go))?;
+            let row = ui.add(ui.root(), Row::new())?;
+            ui.add_expanding(row, Label::default())?;
+            ui.add(row, Button::new("Cancel", Message::Nothing).closes())?;
+            ui.add(row, Button::new("Go", Message::Go))?;
+            ui.focus(line)?;
+            Ok(line)
+        })?;
+        self.goes = opened.map(|(window, line)| (window, line, id));
+        Ok(())
+    }
+
+    fn go(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        let Some((window, line, id)) = self.goes.take() else { return Ok(()) };
+        let line = program
+            .window(window)
+            .map(|ui| ui.get(line).map(|line| line.text().trim().parse().ok()))
+            .transpose()?;
+        program.close(window);
+        // Anything but a number goes nowhere, and one that is too large to the last line.
+        if let (Some(line), Some((tab, _, ui))) = (line.flatten(), self.at(program, id)) {
+            go_to(ui, tab.pane.editor, Place { line, column: NonZeroUsize::MIN })?;
+            ui.focus(tab.pane.editor)?;
+        }
+        self.tell(program, id)
     }
 
     fn open_for(
@@ -410,11 +710,32 @@ impl Foresheet {
         program: &mut Program<Message>,
         mut wanted: Wanted,
     ) -> Result<(), UiError> {
-        let (reply, failed) = (wanted.reply.clone(), std::mem::take(&mut wanted.failed));
-        self.open(program, wanted)?;
-        let Some(reply) = reply else { return Ok(()) };
+        let failed = std::mem::take(&mut wanted.failed).join("\n");
+        let is_nothing =
+            wanted.files.is_empty() && wanted.recovered.is_empty() && !failed.is_empty();
+        let command = wanted.command.as_ref();
+        let reply = command.map(|command| Arc::clone(&command.reply));
+        if let Some(command) = command {
+            // So what comes up now gets the keyboard, though the user looked at another program.
+            program.asked_by(command.token.as_deref());
+        }
+        if !is_nothing {
+            self.open(program, wanted)?;
+        }
+        let Some(reply) = reply else {
+            if !failed.is_empty() {
+                let mut window = Window::new("Open");
+                if let Some(parent) = program.last_used() {
+                    window = window.follows(parent).modal();
+                }
+                Dialog::new(window, "Not opened", failed)
+                    .default_button("Close", Message::Nothing)
+                    .open(program)?;
+            }
+            return Ok(());
+        };
         if !failed.is_empty() {
-            reply.refuse(&failed.join("\n"));
+            reply.refuse(&failed);
             return Ok(());
         }
         reply.open();
@@ -426,47 +747,67 @@ impl Foresheet {
         Ok(())
     }
 
-    /// Shows files in the window that was used last, or in a new one. Gives back the window of the last.
+    /// Shows files in the window that was used last, or in a new one. Without any, that window comes forward, or a new text is begun.
+    /// Gives back the window of the last.
     fn open(
         &mut self,
         program: &mut Program<Message>,
         wanted: Wanted,
     ) -> Result<Option<WindowId>, UiError> {
-        let Wanted { recovered, files, new_window, reply, .. } = wanted;
+        let Wanted { recovered, files, new_window, command, .. } = wanted;
+        let last = self.last_used(program).filter(|_| !new_window);
+        // A new text that nobody has typed in makes room for a file.
+        let blank = last.and_then(|window| self.seen_in(program, window));
+        let blank = blank.filter(|id| self.files.get(id).is_some_and(File::is_blank));
         let mut window = None;
-        let known = |program: &Program<Message>| program.last_used().filter(|_| !new_window);
         for loaded in recovered {
-            let at = window.or_else(|| known(program));
-            window = Some(self.add(program, loaded, at)?.window);
+            window = Some(self.add(program, loaded, window.or(last))?);
+        }
+        if files.is_empty() && window.is_none() {
+            window = last;
+            if window.is_none() {
+                let loaded = Loaded::untitled(&self.proxy);
+                window = Some(self.add(program, loaded, None)?);
+            }
         }
         for (what, place) in files {
-            let tab = match what {
-                What::IsOpen(id) => self.tab_of(id),
+            let id = match what {
+                What::IsOpen(id) => id,
                 What::Read(loaded) => {
+                    let path = loaded.document.as_ref().map(|document| document.path().to_owned());
                     // Two commands may have read it at the same time.
-                    let same =
-                        self.files.values().find(|file| file.path() == loaded.document.path());
-                    if let Some(id) = same.map(|file| file.id) {
-                        self.tab_of(id)
+                    let known = self.files.values().find(|file| file.path() == path.as_deref());
+                    if let Some(known) = known.filter(|_| path.is_some()) {
+                        known.id
                     } else {
-                        let at = window.or_else(|| known(program));
-                        Some(self.add(program, *loaded, at)?)
+                        let id = loaded.id;
+                        self.add(program, *loaded, window.or(last))?;
+                        if let Some(path) = path {
+                            self.remember(&path);
+                        }
+                        id
                     }
                 }
             };
             // It was open a moment ago, and the user has closed it since: then it is as they want it.
-            let Some(tab) = tab else { continue };
-            if let Some(file) = self.files.get_mut(&tab.file) {
-                file.waiting.extend(reply.clone());
+            let Some(tab) = self.tab_of(id).map(|tab| tab.id) else { continue };
+            if let (Some(file), Some(command)) = (self.files.get_mut(&id), &command) {
+                file.waiting.push(Arc::clone(&command.reply));
             }
-            window = Some(tab.window);
-            if let Some((tab, frame, ui)) = self.at(program, Some(tab)) {
+            if let Some((tab, frame, ui)) = self.at(program, id) {
+                window = Some(tab.window);
                 ui.select_tab(frame.bar, tab.id)?;
                 if let Some(place) = place {
-                    go_to(ui, tab.editor, place)?;
+                    go_to(ui, tab.pane.editor, place)?;
                 }
             }
-            self.selected(program, tab.id)?;
+            self.selected(program, tab)?;
+        }
+        if let Some(blank) = blank.filter(|_| window.is_some() && self.tabs.len() > 1) {
+            let is_seen = last.and_then(|window| self.seen_in(program, window)) == Some(blank);
+            if !is_seen {
+                self.close(program, blank)?;
+            }
         }
         if let Some(window) = window {
             program.raise(window);
@@ -474,40 +815,108 @@ impl Foresheet {
         Ok(window)
     }
 
+    /// The window with documents that was used last. A question to the user may have been used later.
+    fn last_used(&self, program: &Program<Message>) -> Option<WindowId> {
+        let last = program.last_used().filter(|window| self.windows.contains_key(window));
+        last.or_else(|| self.windows.keys().next_back().copied())
+    }
+
+    /// Adds a file to a window, or to a new one, and gives back which.
     fn add(
         &mut self,
         program: &mut Program<Message>,
         loaded: Loaded,
         window: Option<WindowId>,
-    ) -> Result<Tab, UiError> {
-        // A question to the user may be the window that was used last.
-        let known = window.filter(|window| self.windows.contains_key(window));
-        let window = if let Some(window) = known {
-            window
+    ) -> Result<WindowId, UiError> {
+        let numbers: Vec<_> = self.files.values().filter_map(File::number).collect();
+        let number = (1..=numbers.len()).find(|number| !numbers.contains(number));
+        let number = number.unwrap_or(numbers.len().saturating_add(1));
+        let file = File::new(loaded, number, self.proxy.clone());
+        let id = file.id;
+        self.files.insert(id, file);
+        self.tell_paths();
+        self.put(program, id, window.map(|window| (window, usize::MAX)), None)
+    }
+
+    /// Makes a tab for a file, in a window before the tab of that number, or in a new window.
+    fn put(
+        &mut self,
+        program: &mut Program<Message>,
+        id: FileId,
+        to: Option<(WindowId, usize)>,
+        at: Option<EditorPlace>,
+    ) -> Result<WindowId, UiError> {
+        let known = to.filter(|(window, _)| self.windows.contains_key(window));
+        let (window, before) = if let Some(known) = known {
+            known
         } else {
             let (window, frame) = Frame::open(program)?;
             self.windows.insert(window, frame);
-            window
+            (window, usize::MAX)
         };
         let frame = self.windows.get(&window).copied().ok_or(UiError::Gone)?;
         let ui = program.window(window).ok_or(UiError::Gone)?;
-        let file = File::new(loaded, self.proxy.clone());
-        let tab = frame.add(ui, window, &file)?;
+        let file = self.files.get(&id).ok_or(UiError::Gone)?;
+        let tab = frame.add(ui, window, file, &self.look, (before, at))?;
+        let number = tab.id;
+        ui.select_tab(frame.bar, number)?;
         self.tabs.push(tab);
-        self.files.insert(file.id, file);
-        self.tell_paths();
-        self.selected(program, tab.id)?;
-        Ok(tab)
+        self.selected(program, number)?;
+        Ok(window)
     }
 
-    /// The keyboard and all that is said go with the tab.
-    fn selected(&self, program: &mut Program<Message>, tab: TabId) -> Result<(), UiError> {
-        let tab = self.tabs.iter().find(|one| one.id == tab).copied();
-        if let Some((tab, _, ui)) = self.at(program, tab) {
-            ui.focus(tab.editor)?;
-            self.tell(program, tab.file)?;
+    /// Moves a tab to another window, or to a new one. The text is in no window, so nothing of it moves, and nothing can be lost.
+    fn move_tab(
+        &mut self,
+        program: &mut Program<Message>,
+        tab: TabId,
+        to: Option<(WindowId, usize)>,
+    ) -> Result<(), UiError> {
+        let Some(old) = self.tabs.iter().find(|one| one.id == tab) else { return Ok(()) };
+        let (id, from) = (old.pane.file, old.window);
+        let is_alone = self.tabs.iter().filter(|one| one.window == from).count() == 1;
+        if to.is_none() && is_alone {
+            // It has a window of its own already.
+            return Ok(());
         }
+        let at = program
+            .window(from)
+            .map(|ui| ui.view(old.pane.editor).map(Editor::place))
+            .transpose()?;
+        // First the new one, then the old one goes.
+        let window = self.put(program, id, to, at)?;
+        self.take_out(program, tab)?;
+        // While there were two, what is said of the file went to the old one.
+        if let Some(new) = self.tab_of(id).map(|tab| tab.id) {
+            self.selected(program, new)?;
+        }
+        program.raise(window);
         Ok(())
+    }
+
+    /// Removes a tab, and the window with the last of them.
+    fn take_out(&mut self, program: &mut Program<Message>, tab: TabId) -> Result<(), UiError> {
+        let Some(at) = self.tabs.iter().position(|one| one.id == tab) else { return Ok(()) };
+        let tab = self.tabs.remove(at);
+        let frame = self.windows.get(&tab.window).copied();
+        let (Some(frame), Some(ui)) = (frame, program.window(tab.window)) else { return Ok(()) };
+        frame.remove(ui, &tab)?;
+        if let Some(next) = ui.selected_tab(frame.bar)? {
+            return self.selected(program, next);
+        }
+        program.close(tab.window);
+        Ok(())
+    }
+
+    /// The keyboard and the title go with the tab.
+    fn selected(&self, program: &mut Program<Message>, tab: TabId) -> Result<(), UiError> {
+        let Some(id) = self.tabs.iter().find(|one| one.id == tab).map(|tab| tab.pane.file) else {
+            return Ok(());
+        };
+        if let Some((tab, _, ui)) = self.at(program, id) {
+            ui.focus(tab.pane.editor)?;
+        }
+        self.tell(program, id)
     }
 
     /// Closes files, once the user has said what is to become of what is not saved.
@@ -527,7 +936,7 @@ impl Foresheet {
         }
         // Without a window there is nobody to ask, and so nothing is closed.
         let Some(window) = window else { return Ok(()) };
-        let names: Vec<String> = unsaved.iter().map(|file| name(file.path())).collect();
+        let names: Vec<String> = unsaved.iter().map(|file| file.name()).collect();
         let text = match names.as_slice() {
             [name] => format!("{name} has changes that are not saved."),
             names => format!("These have changes that are not saved:\n{}", names.join("\n")),
@@ -556,8 +965,7 @@ impl Foresheet {
                 Unsaved::Keep => {}
                 Unsaved::Save if file.is_unsaved() => {
                     file.closes = true;
-                    file.save(|| program.keep_alive());
-                    self.tell(program, id)?;
+                    self.save(program, id)?;
                 }
                 Unsaved::Save | Unsaved::Discard => self.close(program, id)?,
             }
@@ -565,10 +973,9 @@ impl Foresheet {
         Ok(())
     }
 
-    /// Closes a file and its tab, and the window with the last of them.
+    /// Closes a file and its tab.
     fn close(&mut self, program: &mut Program<Message>, id: FileId) -> Result<(), UiError> {
-        let tab = self.tab_of(id);
-        self.tabs.retain(|tab| tab.file != id);
+        let tab = self.tab_of(id).map(|tab| tab.id);
         let waiting = self.files.remove(&id).map(File::close).unwrap_or_default();
         self.tell_paths();
         for reply in waiting {
@@ -577,18 +984,20 @@ impl Foresheet {
                 reply.closed();
             }
         }
-        let Some((tab, frame, ui)) = self.at(program, tab) else { return Ok(()) };
-        frame.remove(ui, &tab)?;
-        if let Some(next) = ui.selected_tab(frame.bar)? {
-            return self.selected(program, next);
+        tab.map_or(Ok(()), |tab| self.take_out(program, tab))
+    }
+
+    /// This file was opened last, for the menu.
+    fn remember(&mut self, path: &Path) {
+        if self.look.opened(path) {
+            self.look.keep();
         }
-        program.close(tab.window);
-        Ok(())
     }
 
     fn tell_paths(&self) {
         if let Ok(mut paths) = self.paths.lock() {
-            *paths = self.files.values().map(|file| (file.id, file.path().to_owned())).collect();
+            let path = |file: &File| Some((file.id, file.path()?.to_owned()));
+            *paths = self.files.values().filter_map(path).collect();
         }
     }
 }

@@ -2,7 +2,8 @@
 
 Status: **approved by the owner, 2026-12-30** (draft 3, after a red team of four: section 15). M0 is done but for paranoid-ui's word on section 10 and the
 trial of the keys. Of M1 there are one program for all commands, tabs, editing, saving,
-what other programs write, closing with a question, recovery, finding. Still missing: section 9's menu, new, open and save as; tabs that leave their window; and what section 5 marks so.
+what other programs write, closing with a question, recovery, finding. Still missing: text size, encodings and line ends to
+choose, tabs or spaces, dropping a file in, and what section 5 marks so.
 
 A text editor for Linux (X11), in Rust. It replaces Mousepad for small, quick edits, shows what changed in git
 as VS Code does, and has Sublime Text's many carets.
@@ -134,9 +135,8 @@ wait for all of them, end them at Ctrl+C, and leave its `GIT_DIR` behind, by whi
 
 ## 5. Never losing text
 
-**Built** (2026-12-30) but for four things. Copies of recovery cannot be waited for yet, so a save in place does not wait for one, and logging out loses up to the last two seconds; both are
-asked of paranoid-ui (section 10, 6). Tabs without changes are not offered again after a crash. The differences to another program's text are not shown yet, only mine or theirs.
-Large files are read again at each change.
+**Built** (2026-12-30) but for three things. Tabs without changes are not offered again after a crash. The differences to another program's text are not shown yet, only mine or theirs. SIGTERM ends the
+program without a last copy, so up to two seconds of typing are lost (ten without a pause); at the end of a session the X server goes, and then nothing is.
 
 **Unsaved** is a fact of the document: the text was changed, or its file is gone or not readable any more. The widget knows only the
 first. It decides the title, the question at closing, and recovery.
@@ -285,6 +285,19 @@ Moving 10,000 carets up or down lays out as many lines, some 20 to 30 ms. That h
 |---|---|
 | Kept | new, open, save, save as, save all, reload; recent files; dropping a file in; tabs and detaching; find and replace; go to line; line numbers; wrapping; tabs or spaces, found from the file; encodings; line ends; text size; the desktop file with its types |
 | Left out | printing, plugins, spell checking, its colour schemes (the toolkit's themes follow the desktop) |
+
+**The menu** (owner, 2026-12-30) is one button at the left of the status bar, with everything in one short list; no menu bar and no window of settings. Cut, copy and undo are in the text's own menu. What
+the status bar shows is to be changed there: encoding, line ends, indentation.
+
+**A document and the window around it are two things** (owner, 2026-12-30), so that a document can be shown in another program, such as Quoin, and be the same there:
+
+| The document's (`pane.rs`) | The window's (`window.rs`), or the host's |
+|---|---|
+| the text, the notice above it, finding, the status bar with the menu | tabs, title, closing, which files are open |
+| save, save as, reload, find, go to line, how it is shown | new, open, recent files, save all, moving and closing tabs and windows |
+
+A pane is built in any container of any window, and its messages name the file and not a window. Its menu without the window's part is whole (test). Nothing of embedding is built: Chase gives a forme a file that it
+can only read, and has no formes that edit in its first version. Either that grows, or a host links the pane. Tabs are there with one file too, or no tab could be dropped on them.
 
 The bar at the bottom: line and column, carets, encoding, line ends, indentation, branch, and why something is not there. In lines over 64 KiB the
 column is shown as "far".

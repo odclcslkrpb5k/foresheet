@@ -91,7 +91,7 @@ fn said(output: &Output) -> String {
 #[test]
 fn a_wrong_command_line_is_answered_with_the_usage() {
     let home = Folder::new("usage");
-    for words in [&[][..], &["--until-shown"], &["--no-such", "a"], &["--"]] {
+    for words in [&["--no-such", "a"][..], &["--wait"], &["-x"]] {
         let output = foresheet(&home, "", words);
         assert_eq!(output.status.code(), Some(2), "{words:?}");
         assert!(said(&output).starts_with("usage: foresheet"), "{words:?}");

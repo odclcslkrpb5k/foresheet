@@ -6,6 +6,8 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Child;
+use std::thread::sleep;
+use std::time::Duration;
 
 use desk::{Desk, signal, wait_for};
 use rustix::process::Signal;
@@ -40,6 +42,10 @@ fn of_several_that_start_at_once_one_is_the_program() {
         let output = command.wait_with_output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     }
+    // The commands end when the files are open, which is a little before the window is on the screen.
+    wait_for("a window", || (!desk.windows().is_empty()).then_some(()));
+    // Another would come as quickly.
+    sleep(Duration::from_millis(500));
     assert_eq!(desk.windows().len(), 1);
 }
 
@@ -106,6 +112,25 @@ fn the_program_has_nothing_of_whoever_started_it() {
     let stat = fs::read_to_string(format!("/proc/{program}/stat")).unwrap();
     let after_name = stat.rsplit_once(')').unwrap().1;
     assert_eq!(after_name.split_whitespace().nth(3), Some(&*program.to_string()));
+}
+
+#[test]
+fn a_tab_is_pulled_out_into_a_window_and_into_another() {
+    let desk = Desk::new("pulled");
+    desk.asks(&["a.txt", "b.txt"]);
+    let first = desk.wait_for(&["/b.txt"]).remove(0);
+    // The first tab, to where nothing is.
+    desk.drag((40, 25), (950, 690));
+    let both = desk.wait_for(&["/a.txt", "/b.txt"]);
+    let new = both.iter().find(|one| one.window != first.window).unwrap();
+    assert!(new.title.ends_with("/a.txt"), "{both:?}");
+    assert_eq!(new.program, first.program);
+    // The window with the last tab closes with it, and the program goes on.
+    desk.close(new.window);
+    assert_eq!(desk.wait_for(&["/b.txt"])[0].window, first.window);
+    // Without a file the window comes forward, and there is no other.
+    desk.asks(&[]);
+    assert_eq!(desk.wait_for(&["/b.txt"])[0].window, first.window);
 }
 
 #[test]

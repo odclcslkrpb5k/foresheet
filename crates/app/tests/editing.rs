@@ -2,9 +2,10 @@
 
 mod desk;
 
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt as _;
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use desk::{Desk, Shown, signal, wait_for};
 use rustix::process::Signal;
@@ -180,4 +181,100 @@ fn what_was_not_saved_is_there_again_after_a_crash() {
     // And then no more.
     wait_until_unsaved(&desk, &window, false);
     wait_for("no recovery copy", || copy().is_none().then_some(()));
+}
+
+#[test]
+fn a_new_text_is_given_a_name_when_it_is_saved() {
+    let desk = Desk::new("named");
+    desk.asks(&[]);
+    let window = desk.wait_for(&["Untitled"]).remove(0);
+    desk.focus(window.window);
+    desk.types("abc");
+    wait_until_unsaved(&desk, &window, true);
+    desk.ctrl('s');
+    let asks = desk.wait_for(&["Untitled", "Save As"]);
+    desk.focus(asks.iter().find(|one| one.window != window.window).unwrap().window);
+    // What is suggested is selected but for its end, so that typing replaces it.
+    desk.types(&desk.path("d"));
+    desk.press(ENTER, false);
+    desk.wait_for_file("d.txt", "abc");
+    desk.wait_for(&["/d.txt"]);
+    // From now on it is that file.
+    desk.focus(window.window);
+    desk.types("x");
+    desk.ctrl('s');
+    desk.wait_for_file("d.txt", "abcx");
+}
+
+#[test]
+fn a_file_with_two_names_is_written_into_after_a_copy_is_safe() {
+    // So long that the copy is there for a while.
+    let text = "a line of the file\n".repeat(1_000_000);
+    let (desk, window) = open("two-names", &text);
+    fs::hard_link(desk.path("a.txt"), desk.path("same.txt")).unwrap();
+    let copy = desk.path(".local/state/foresheet/recovery/0.text");
+    desk.types("x");
+    wait_until_unsaved(&desk, &window, true);
+    assert!(!fs::exists(&copy).unwrap(), "two seconds are not over");
+    desk.ctrl('s');
+    let start = Instant::now();
+    let is_saved =
+        || fs::metadata(desk.path("same.txt")).unwrap().len() > u64::try_from(text.len()).unwrap();
+    let mut was_safe = false;
+    while !is_saved() {
+        was_safe |= fs::exists(&copy).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(20), "never saved");
+    }
+    assert!(was_safe, "the file was written into, and no copy was on the disk");
+    wait_until_unsaved(&desk, &window, false);
+    let new = format!("x{text}");
+    assert!(read(&desk) == new && fs::read_to_string(desk.path("same.txt")).unwrap() == new);
+}
+
+#[test]
+fn what_is_unsaved_is_kept_when_the_screen_goes() {
+    let (mut desk, window) = open("logout", "one\n");
+    desk.types("x");
+    wait_until_unsaved(&desk, &window, true);
+    // As at the end of a session: at once, and not two seconds later.
+    desk.server.kill().unwrap();
+    desk.wait_for_file_with(".local/state/foresheet/recovery/0.text", "xone\n");
+    assert_eq!(read(&desk), "one\n");
+}
+
+#[test]
+fn a_line_is_gone_to() {
+    let (desk, window) = open("line", "one\ntwo\nthree\n");
+    desk.ctrl('g');
+    let asks = desk.wait_for(&["/a.txt", "Go to Line"]);
+    desk.focus(asks.iter().find(|one| one.window != window.window).unwrap().window);
+    desk.types("3");
+    desk.press(ENTER, false);
+    desk.wait_for(&["/a.txt"]);
+    desk.focus(window.window);
+    desk.types("x");
+    desk.ctrl('s');
+    desk.wait_for_file("a.txt", "one\ntwo\nxthree\n");
+}
+
+#[test]
+fn a_new_name_that_cannot_be_had_leaves_the_old_one() {
+    let (desk, window) = open("old-name", "one\n");
+    fs::create_dir(desk.path("closed")).unwrap();
+    fs::set_permissions(desk.path("closed"), Permissions::from_mode(0o500)).unwrap();
+    desk.types("x");
+    wait_until_unsaved(&desk, &window, true);
+    desk.ctrl_shift('s');
+    let asks = desk.wait_for(&["/a.txt", "Save As"]);
+    desk.focus(asks.iter().find(|one| one.window != window.window).unwrap().window);
+    desk.types(&desk.path("closed/b"));
+    desk.press(ENTER, false);
+    // It has its name again, and is still unsaved.
+    desk.wait_for(&["/a.txt"]);
+    sleep(A_WHILE);
+    wait_until_unsaved(&desk, &window, true);
+    assert_eq!(read(&desk), "one\n");
+    desk.focus(window.window);
+    desk.ctrl('s');
+    desk.wait_for_file("a.txt", "xone\n");
 }

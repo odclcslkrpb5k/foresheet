@@ -5,7 +5,7 @@ Every dependency from outside is a review finding until it is justified here (TC
 an `unsafe` block, function or implementation, tests included and used by us or not. (Counted 2026-12-30.)
 
 paranoid-ui is of the same family and has no `unsafe` of its own. What it brings with it, `rustix` and `x11rb` among them, is
-justified in [its own list](https://github.com/odclcslkrpb5k/paranoid-ui/blob/f377141fd8d69bd038b20c2006a7f664ce016bca/docs/dependencies.md).
+justified in [its own list](https://github.com/odclcslkrpb5k/paranoid-ui/blob/e43b6d9e78a1f1220981f3040e6f5d37ca3d89ac/docs/dependencies.md).
 
 | Crate | Version | Unsafe | Used by | Why | What else there was |
 |---|---|---|---|---|---|

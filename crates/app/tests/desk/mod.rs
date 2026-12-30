@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, Signal, kill_process};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{
-    AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, InputFocus, KEY_PRESS_EVENT,
-    KEY_RELEASE_EVENT, MapState,
+    AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ClientMessageEvent, ConnectionExt as _,
+    EventMask, InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT, MapState,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
@@ -149,6 +149,15 @@ impl Desk {
     pub(crate) fn press(&self, keysym: u32, ctrl: bool) {
         /// Ctrl's own.
         const CONTROL: u32 = 0xffe3;
+        self.press_with(keysym, if ctrl { &[CONTROL] } else { &[] });
+    }
+
+    pub(crate) fn ctrl_shift(&self, sign: char) {
+        // Ctrl's and Shift's own.
+        self.press_with(sign.into(), &[0xffe3, 0xffe1]);
+    }
+
+    fn press_with(&self, keysym: u32, held: &[u32]) {
         let setup = self.x.setup();
         let first = setup.min_keycode;
         let count = setup.max_keycode.saturating_sub(first);
@@ -161,15 +170,35 @@ impl Desk {
         let fake = |kind, code| {
             self.x.xtest_fake_input(kind, code, 0, self.root, 0, 0, 0).unwrap();
         };
-        if ctrl {
-            fake(KEY_PRESS_EVENT, code(CONTROL));
+        for &key in held {
+            fake(KEY_PRESS_EVENT, code(key));
         }
         fake(KEY_PRESS_EVENT, code(keysym));
         fake(KEY_RELEASE_EVENT, code(keysym));
-        if ctrl {
-            fake(KEY_RELEASE_EVENT, code(CONTROL));
+        for &key in held {
+            fake(KEY_RELEASE_EVENT, code(key));
         }
         self.x.get_input_focus().unwrap().reply().unwrap();
+    }
+
+    /// Pulls with the left button from one place on the screen to another.
+    pub(crate) fn drag(&self, from: (i16, i16), to: (i16, i16)) {
+        let fake = |kind, detail, (x, y): (i16, i16)| {
+            self.x.xtest_fake_input(kind, detail, 0, self.root, x, y, 0).unwrap();
+            self.x.get_input_focus().unwrap().reply().unwrap();
+            // As a hand does it: a program that sees all at once sees no drag.
+            sleep(Duration::from_millis(30));
+        };
+        fake(MOTION_NOTIFY_EVENT, 0, from);
+        fake(BUTTON_PRESS_EVENT, 1, from);
+        let step = |from: i16, to: i16, n: i16| {
+            let way = i32::from(to).saturating_sub(from.into()).saturating_mul(n.into());
+            from.saturating_add(i16::try_from(way.div_euclid(10)).unwrap())
+        };
+        for n in 1..=10 {
+            fake(MOTION_NOTIFY_EVENT, 0, (step(from.0, to.0, n), step(from.1, to.1, n)));
+        }
+        fake(BUTTON_RELEASE_EVENT, 1, to);
     }
 
     pub(crate) fn types(&self, text: &str) {
@@ -194,6 +223,14 @@ impl Desk {
             sleep(Duration::from_millis(5));
         }
         assert_eq!(last, text, "{name} after {PATIENCE:?}");
+    }
+
+    /// Waits until the text of a file ends with this.
+    pub(crate) fn wait_for_file_with(&self, name: &str, end: &str) {
+        wait_for(name, || {
+            let text = fs::read_to_string(self.path(name)).ok()?;
+            text.ends_with(end).then_some(())
+        });
     }
 
     /// As the cross in a window's title does.

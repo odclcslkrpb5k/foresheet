@@ -1,14 +1,14 @@
 //! The command: it asks the program that runs, or starts one and asks that.
 
 use std::env;
-use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::OsStringExt as _;
+use std::ffi::OsStr;
 use std::path::{Path, absolute};
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use foresheet_instance::{Ask, Home, NoAnswer, NoHome, Target, ask};
+use paranoid_ui::given_token;
 
 use crate::steps::Steps;
 use crate::{Failure, Line, Way, complain, program};
@@ -49,12 +49,11 @@ pub(crate) fn run(line: &Line, steps: Steps) -> Result<(), Failure> {
             return program::alone(targets, None);
         }
     };
-    let token = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"].into_iter().find_map(env::var_os);
     let question = Ask {
         targets,
         new_window: line.new_window,
         waits: line.waits,
-        token: token.map(OsString::into_vec).unwrap_or_default(),
+        token: given_token().unwrap_or_default().into_bytes(),
     };
 
     let mut started: Option<Child> = None;

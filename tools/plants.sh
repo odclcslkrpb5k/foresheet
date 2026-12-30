@@ -52,7 +52,7 @@ plant_terminal_kept() { sed -i 's/^    leave_session();/    if false {\n        
 plant_same_file_twice() { sed -i 's/^    one == other || file(one)/    one == other \&\& file(one)/' crates/app/src/program.rs; }
 plant_two_programs() { sed -i 's/match lock.try_lock() {/match lock.try_lock_shared() {/' crates/instance/src/place.rs; }
 plant_others_can_write() { sed -i 's/& 0o022 == 0/\& 0o400 != 0/' crates/instance/src/place.rs; }
-plant_saved_over_theirs() { sed -i 's/let result = document.save(&copy.to_string(), encoding, over);/let over = if over == Over::Nothing { over } else { Over::Whatever };\n            &/' crates/app/src/file.rs; }
+plant_saved_over_theirs() { sed -i 's/let result = document.save(&copy.to_string(), encoding, over);/let over = if over == Over::Nothing { over } else { Over::Whatever };\n                &/' crates/app/src/file.rs; }
 plant_closed_without_asking() { sed -i 's/^        if unsaved.is_empty() {/        if unsaved.len() < 9 {/' "$program"; }
 plant_gone_is_no_loss() { sed -i 's/self.text.is_changed() || self.disk == Disk::Gone/self.text.is_changed()/' crates/app/src/file.rs; }
 plant_going_back_saves() { sed -i 's/^        if self.disk == Disk::HasLater {/        if self.closes \&\& self.disk == Disk::HasLater {/' crates/app/src/file.rs; }
@@ -60,3 +60,8 @@ plant_line_ends_of_before() { sed -i 's/^\( *\)let compared = Compared {/\1let e
 plant_no_recovery_copy() { sed -i 's/^            recovery.changed();/            recovery.clear();/' crates/app/src/file.rs; }
 plant_not_offered_again() { sed -i 's/^    let left = found.map(|found| found.left).unwrap_or_default();/    let left = found.map(|found| found.left).filter(Vec::is_empty).unwrap_or_default();/' "$program"; }
 plant_saved_while_it_asks() { sed -i 's/^    fn write(&mut self, keep: impl Fn() -> KeepAlive) {/&\n        if let Some(Notice::Theirs { theirs, .. }) = \&self.notice {\n            self.over = Over::Version(theirs.version);\n        }/; s/} else if let Some(Notice::Theirs { theirs, .. }) = &self.notice {/} else if let Some(Notice::Theirs { theirs, .. }) = \&self.notice\n            \&\& self.closes\n        {/' crates/app/src/file.rs; }
+plant_moved_tab_not_told() { sed -i 's/^        if let Some(new) = self.tab_of(id).map(|tab| tab.id) {/        if let Some(new) = self.tab_of(id).map(|tab| tab.id).filter(|new| *new == tab) {/' "$program"; }
+plant_nothing_kept_at_the_end() { sed -i '/^    fn drop(&mut self) {/,/^    }/s/self.files.values() {/self.files.values().filter(|file| file.is_blank()) {/' "$program"; }
+plant_failed_name_stays() { sed -i 's/(self.document, self.over, self.watch) = (document, over, watch);/(self.over, self.watch) = (over, watch);\n            drop(document);/' crates/app/src/file.rs; }
+plant_window_in_documents_menu() { sed -i 's/^    if around.is_some() {/    if around.is_some() || has_name {/' crates/app/src/pane.rs; }
+plant_copy_not_waited_for() { sed -i 's/let about = if !has_copy /let about = if has_copy /' crates/app/src/file.rs; }
