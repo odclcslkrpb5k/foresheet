@@ -185,14 +185,16 @@ beside the scrollbar (owner). The shapes differ, so colour is not the only sign.
 
 **Built** (2026-12-30), but for these:
 
-- The marks are in strips of our own at both sides of the text, until the editor has them (section 10, 8). Where lines are wrapped they are near their lines and not exact.
+- The marks are in strips of our own at both sides of the text, until the editor has them (section 10, 8). That is a workaround, against the rule in CLAUDE.md. It goes when
+  paranoid-ui has them; the owner has yet to say whether it may stay until then. Where lines are wrapped they are near their lines and not exact.
 - The old text is shown below the document and not in it (section 10, 9), without the words that changed.
 - That only the line ends or the encoding differ is not said.
 - If the system has no `inotify` left, commits are noticed only when a file is opened: the toolkit does not tell when a window gets the keyboard.
 - `reftable/` is followed, and not tested.
 
 A comparison belongs to the text and the commit that it was made of. The old text is put back only into that very text, or lines typed meanwhile could be replaced (test).
-Measured under Xvfb with a file of 20,000 lines, in git and not: 43.6 and 43.5 ms to open, 25.6 and 25.6 for a key.
+Measured by `foresheet-probe` under Xvfb and xfwm4 with a file of 20,000 lines, in git and not (cloud machine, Intel(R) Xeon(R) Processor @ 2.30GHz, 4 cores, nothing else of ours running; its load was not
+noted). To open, 15 times each: median 43.6 and 43.5 ms, p95 50.5 and 50.5. A key, 40 times each: median 25.6 and 25.6 ms, p95 26.7 and 26.8.
 
 ### What is shown for which file
 
