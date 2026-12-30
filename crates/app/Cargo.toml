@@ -12,5 +12,9 @@ foresheet-instance.workspace = true
 paranoid-ui.workspace = true
 paranoid-ui-document.workspace = true
 
+[dev-dependencies]
+rustix.workspace = true
+x11rb.workspace = true
+
 [lints]
 workspace = true

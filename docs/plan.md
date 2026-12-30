@@ -1,7 +1,7 @@
 # Foresheet: plan
 
-Status: **approved by the owner, 2026-12-30** (draft 3, after a red team of four: section 15). M0 is begun: the gate, reading `FILE:LINE:COLUMN`, a
-program that shows one file, and a probe that times editors. Of M1, the difference between two texts is there.
+Status: **approved by the owner, 2026-12-30** (draft 3, after a red team of four: section 15). M0 is done but for paranoid-ui's word on section 10 and the
+trial of the keys. Of M1 there are the difference between two texts, one program for all commands, and tabs. Nothing can be edited yet.
 
 A text editor for Linux (X11), in Rust. It replaces Mousepad for small, quick edits, shows what changed in git
 as VS Code does, and has Sublime Text's many carets.
@@ -66,23 +66,21 @@ its compositor, on a shared cloud machine at load 0.5, 10 runs each, taking turn
 | Mousepad | 184 (228) | 477 (506) |
 | Mousepad, from a key until it is seen, 40 keys | 25 (26) | 25 (27) |
 
-**On the owner's desktop** (2026-12-30, 20 runs, governor "powersave", load 1), by Foresheet's own clock; medians in ms, counted from before it was started:
+**On the owner's desktop** (2026-12-30, 20 runs, 100 keys, governor "powersave"), medians in ms, p95 in brackets:
 
-| Until | 100 KB | 11 MB |
+| | 100 KB | 11 MB |
 |---|---|---|
-| started | 4 | 5 |
-| file read | 5 | 32 |
-| fonts and display ready | 8 | 35 |
-| **window asked for** | **9** | **67** |
-| drawn | 35 | 89 |
-| read by the X server | **73** | **122** |
+| A bare window, which is what the window manager takes | 44 (62) | 26 (57) |
+| **Foresheet, which cannot edit yet, until its text is seen** | **123 (152)** | 170 (209) |
+| Mousepad | 415 (455) | 605 (646) |
+| Mousepad, a key until it is seen | 27 (35) | 25 (37) |
 
-- **Of 73 ms the program takes 9.** The rest is the window manager and the compositor: a bare window takes them 57 (p95 71).
+- That was at a load of 1.7 to 1.9. By Foresheet's own clock the X server had the text after 101 ms then, and after 73 at a load of 1.0. **Goal 2 is met,** at the median, and not yet at p95.
+- **Its own part until it asks for the window is 9 to 15 ms.** Then come some 50 ms until the first picture is drawn, and 35 until the server has read it, while the window
+  manager is at work. Cartouche found that a window whose picture is there before it is shown was the quickest on its host (57 ms in all). Asked of paranoid-ui as something to try.
 - **For 11 MB** reading takes 27 ms and the editor 32 more, before the window is asked for. A window first and the text after it would hide both.
-- **Mousepad, a key** until it is seen: 27 (p95 35), and 25 (37) with 11 MB.
-- **Void are the first three measurements from outside,** by which Foresheet took 151 to 173 ms and Mousepad 387 to 413. The probe looked for a new window among all that there were, and
-  a desktop has hundreds: with 300 others it added 60 ms to each editor's time, with 1,000 it added 220. The X server tells it of new ones now, and it is the same with
-  0, 300 and 1,000. The figures on the virtual screen above had no other windows. To be measured again.
+- The first three measurements from outside are void for Foresheet (151 to 173 ms): the probe looked for a new window among all that there were, which with 300 others took
+  60 ms. Those of Mousepad were hardly changed by it, as its window comes long before its text.
 
 ## 3. Decisions
 
@@ -119,9 +117,10 @@ wait for all of them, end them at Ctrl+C, and leave its `GIT_DIR` behind, by whi
 - **A message** has a limit, is read whole or refused, and is fuzzed. It has: what to open and where, new window or not, wait or not, the
   launch token. Paths are absolute, and bytes. **Answers:** opened, refused with a reason, closed.
 - **The window's thread answers, once the tab is there.** A thread of the socket alone would say yes for a frozen window.
-- **No answer in 2 s:** the command hangs up and starts a program of its own that says so. The first one looks whether
+- **No answer in 2 s** (15 for one that was just started): the command hangs up and starts a program of its own that says so. The first one looks whether
   the command still waits before it opens anything, so a file is not opened twice. A refused or broken connection means: try for the
   lock again. Tested with a program that is stopped and goes on.
+- **Built** (2026-12-30), but for the launch token, which is sent and cannot be used yet (section 10, 5). A command that finds the program running takes 5 ms here.
 - **`--wait` ends well only on "closed".** If the program dies it ends with an error, so that git does not commit half a message.
 
 **Tabs** can be dragged into another order, to another window, and out to make a window (owner). By menu and key as well.

@@ -63,6 +63,8 @@ dependencies = [
  "foresheet-instance",
  "paranoid-ui",
  "paranoid-ui-document",
+ "rustix",
+ "x11rb",
 ]
 
 [[package]]
@@ -77,6 +79,7 @@ name = "foresheet-instance"
 version = "0.1.0"
 dependencies = [
  "proptest",
+ "rustix",
 ]
 
 [[package]]

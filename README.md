@@ -12,7 +12,7 @@ In priority order, it aims for:
 4. **Showing what changed in git,** rightly and as it happens.
 5. **Large files** that stay usable.
 
-**Status: begun.** It shows one file, and cannot change it. [The plan](docs/plan.md) has the design, the milestones, and what is still open.
+**Status: begun.** It shows files in tabs, and cannot change them. [The plan](docs/plan.md) has the design, the milestones, and what is still open.
 
 It follows the [Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typescript) and is built on
 [paranoid-ui](https://github.com/odclcslkrpb5k/paranoid-ui).
@@ -20,8 +20,11 @@ It follows the [Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typ
 ## Use
 
 ```sh
-foresheet FILE[:LINE[:COLUMN]]
+foresheet [--new-window] [--wait] FILE[:LINE[:COLUMN]]...
 ```
+
+Each file becomes a tab of the window that was used last. One program has all windows, whichever command they come from. `--wait` ends when the files were closed, for programs that have a text
+edited, as git: `git config core.editor 'foresheet --wait'`. (Not yet of use, as nothing can be changed.)
 
 `foresheet --until-shown FILE` ends once the text is on the screen, and prints when that was, for measurements.
 

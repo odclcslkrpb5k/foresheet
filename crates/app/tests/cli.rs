@@ -60,6 +60,8 @@ impl Drop for Screen {
 #[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
 fn foresheet(home: &Folder, display: &str, words: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_foresheet"))
+        // How commands find one program is in `one_program.rs`.
+        .arg("--alone")
         .args(words)
         .env("DISPLAY", display)
         .env("HOME", &home.0)
@@ -79,7 +81,7 @@ fn said(output: &Output) -> String {
 #[test]
 fn a_wrong_command_line_is_answered_with_the_usage() {
     let home = Folder::new("usage");
-    for words in [&[][..], &["--until-shown"], &["a", "b"], &["--no-such", "a"]] {
+    for words in [&[][..], &["--until-shown"], &["--no-such", "a"], &["--"]] {
         let output = foresheet(&home, "", words);
         assert_eq!(output.status.code(), Some(2), "{words:?}");
         assert!(said(&output).starts_with("usage: foresheet"), "{words:?}");

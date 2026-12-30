@@ -27,10 +27,12 @@ built=$PWD/.cache/target/release
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
 mkdir "$folder/home"
+mkdir -m 700 "$folder/run"
 # The name is looked for in the titles of windows.
 file=$folder/foresheet-bench.txt
 # With another home the X server's password would not be found, and without the session's bus no program that runs already is asked.
-alone=(env "XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority}" "HOME=$folder/home" "XDG_CONFIG_HOME=$folder/home/config"
+# With a runtime folder of its own, Foresheet does not find the one that the user has open, which would be ended with the window.
+alone=(env "XDG_RUNTIME_DIR=$folder/run" "XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority}" "HOME=$folder/home" "XDG_CONFIG_HOME=$folder/home/config"
   "XDG_CACHE_HOME=$folder/home/cache" "XDG_DATA_HOME=$folder/home/data" "XDG_STATE_HOME=$folder/home/state"
   GSETTINGS_BACKEND=memory DBUS_SESSION_BUS_ADDRESS=disabled: NO_AT_BRIDGE=1)
 

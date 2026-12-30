@@ -2,3 +2,11 @@
 # nextest only reports a slow test, and never ends one unless told to. A decoder that loops for ever
 # is a defect to be shown, not a gate that hangs.
 slow-timeout = { period = "10s", terminate-after = 6 }
+
+# Each starts X servers of its own, and servers that start and end together race for a display's number.
+[test-groups]
+x-servers = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "binary_id(foresheet::one_program) | binary_id(foresheet::cli) | binary_id(foresheet-probe::screen)"
+test-group = "x-servers"

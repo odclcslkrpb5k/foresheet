@@ -4,6 +4,7 @@
 
 target=crates/instance/src/target.rs
 main=crates/app/src/main.rs
+program=crates/app/src/program.rs
 
 plant_unreviewed_tool() { sed -i -E 's/^(ARG PARANOID_TOOLS_REV=).*/\10000000000000000000000000000000000000000/' Dockerfile; }
 plant_inexact_pin() { sed -i 's/^proptest = { version = "=/proptest = { version = "/' Cargo.toml; }
@@ -12,7 +13,7 @@ plant_short_git_commit() { sed -i 's|^proptest = .*|proptest = { git = "https://
 plant_forgotten_crate() { sed -i '/^foresheet-instance$/d' tools/panic-crates.txt; }
 plant_member_without_lints() { sed -i '/^\[lints\]/,$d' crates/app/Cargo.toml; }
 plant_hidden_character() { printf '// \342\200\256\n' >> "$main"; }
-plant_unexplained_constant() { sed -i '/^\/\/\/ The longest file/d' "$main"; }
+plant_unexplained_constant() { sed -i '/^\/\/\/ The longest file/d' "$program"; }
 plant_secret() { printf '// %s%s\n' AKIA ABCDEFGHIJKLMNOP >> "$main"; }
 # shellcheck disable=SC2016 # the variable is for the planted script
 plant_unquoted_variable() { sed -i 's|^copy=.*|copy=$PWD/.cache/deny; ls $copy|' tools/deny; }
@@ -34,8 +35,8 @@ plant_existing_name_loses() { sed -i 's/split(word.as_bytes()).filter(|_| !is_th
 plant_sign_is_a_number() { sed -i 's/number.iter().all(u8::is_ascii_digit)/number.iter().all(|c| c.is_ascii_digit() || *c == b'\''+'\'')/' "$target"; }
 plant_column_behind_return() { sed -i "s/line.strip_suffix('.r')/line.strip_suffix('x')/" "$target"; }
 plant_endless_loop() { sed -i 's/^    let is_name = /    while std::hint::black_box(true) {\n        std::hint::spin_loop();\n    }\n&/' "$target"; }
-plant_too_long_is_cut() { sed -i 's/^const MOST: usize = 64 << 20;/const MOST: usize = 65 << 20;/' "$main"; }
-plant_never_shown() { sed -i 's/if let Some(mut steps) = self.until_shown.take() {/if let Some(mut steps) = self.until_shown.take().filter(|_| false) {/' "$main"; }
+plant_too_long_is_cut() { sed -i 's/^const MOST: usize = 64 << 20;/const MOST: usize = 65 << 20;/' "$program"; }
+plant_never_shown() { sed -i 's/if let Some(mut steps) = self.until_shown.take() {/if let Some(mut steps) = self.until_shown.take().filter(|_| false) {/' "$program"; }
 plant_wrong_status() { sed -i 's/ExitCode::FAILURE/ExitCode::from(3)/' "$main"; }
 plant_lost_test() { sed -i '/^fn a_place_is_a_byte_of_the_text/,/^}/d' crates/instance/tests/target.rs; sed -i 'N;/^#\[test\]\n$/d;P;D' crates/instance/tests/target.rs; }
 plant_blank_window_is_done() { sed -i 's/^const PER_THOUSAND: usize = 2;/const PER_THOUSAND: usize = 200;/' crates/probe/src/screen.rs; }
@@ -44,3 +45,10 @@ plant_patience_not_asked() { sed -i 's/if (self.goes_on)() { Ok/if (self.goes_on
 plant_block_with_the_brace_before() { sed -i 's/^const NOT_AFTER_EMPTY: i64 = 20;/const NOT_AFTER_EMPTY: i64 = 0;/' crates/changes/src/slide.rs; }
 plant_common_line_lost() { sed -i 's/side.start.saturating_add(before)/side.start/' crates/changes/src/lib.rs; }
 plant_all_windows_looked_through() { sed -i 's/for &window in self.new.borrow().iter() {/for \&window in \&self.x.query_tree(self.root)?.reply()?.children {/' crates/probe/src/screen.rs; }
+plant_frozen_window_opens_later() { sed -i 's/^    read(&stream, &mut word, Instant::now.*/    drop(read(\&stream, \&mut word, Instant::now().checked_add(PATIENCE)));\n    word = [GO_ON];/' crates/instance/src/server.rs; }
+plant_wait_ends_well_on_death() { sed -i 's/match answer(&self.0, None)? {/match answer(\&self.0, None).unwrap_or(Answer::Closed) {/' crates/instance/src/client.rs; }
+plant_gits_variables_kept() { sed -i 's/starts_with(b"GIT_")/starts_with(b"GIT_DIR=")/' crates/app/src/command.rs; }
+plant_terminal_kept() { sed -i 's/^    leave_session();/    if false {\n        leave_session();\n    }/' crates/app/src/program.rs; }
+plant_same_file_twice() { sed -i 's/^    one == other || file(one)/    one == other \&\& file(one)/' crates/app/src/program.rs; }
+plant_two_programs() { sed -i 's/match lock.try_lock() {/match lock.try_lock_shared() {/' crates/instance/src/place.rs; }
+plant_others_can_write() { sed -i 's/& 0o022 == 0/\& 0o400 != 0/' crates/instance/src/place.rs; }
