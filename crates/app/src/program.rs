@@ -313,11 +313,6 @@ impl App for Foresheet {
                 }
             }
             Message::Sent => {
-                if let Some(id) = from.and_then(|window| self.seen_in(program, window))
-                    && let Some((tab, _, ui)) = self.at(program, id)
-                {
-                    tab.pane.follow(ui)?;
-                }
                 if let Some(steps) = &mut self.until_shown {
                     steps.done("drawn");
                 }
@@ -572,7 +567,6 @@ impl Foresheet {
         let changes = file.changed.changes();
         let line = ui.view(tab.pane.editor)?.line_and_column().0;
         let number = match which {
-            Which::Number(number) => Some(number),
             Which::Here => {
                 let here = changes.iter().position(|change| at(change).contains(&line));
                 here.or_else(|| beside(&changes, line, true))
@@ -580,7 +574,7 @@ impl Foresheet {
             Which::Last => beside(&changes, line, false),
             Which::Next => beside(&changes, line, true),
         };
-        let is_wanted = matches!(which, Which::Number(_) | Which::Here);
+        let is_wanted = which == Which::Here;
         if let Some(number) = number {
             tab.pane.show_change(ui, file, number, is_wanted)?;
         }

@@ -3,6 +3,7 @@
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::time::Instant;
 
 use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass};
@@ -61,17 +62,26 @@ impl Drop for Screen {
     }
 }
 
+/// So many that to look through them takes far longer than an editor takes to open.
+const WINDOWS: usize = 12_000;
+
 #[test]
 fn an_editor_is_timed() {
     let screen = Screen::new();
-    // As on a desktop where much is open. Looking through them all took a second with so many, which was added to the time of the editor.
+    // As on a desktop where much is open. Looking through them all takes long, and was once added to the time of the editor.
     let (x, number) = x11rb::connect(Some(&screen.name)).unwrap();
     let root = x.setup().roots[number].root;
-    for _ in 0..4000 {
+    for _ in 0..WINDOWS {
         let (id, class) = (x.generate_id().unwrap(), WindowClass::INPUT_OUTPUT);
         x.create_window(0, id, root, 0, 0, 1, 1, 0, class, 0, &CreateWindowAux::new()).unwrap();
     }
     x.get_input_focus().unwrap().reply().unwrap();
+    // How long that takes is another matter on each machine, so it is measured on this one, with one question for each.
+    let start = Instant::now();
+    for _ in 0..WINDOWS {
+        x.get_input_focus().unwrap().reply().unwrap();
+    }
+    let looking = start.elapsed().as_secs_f64() * 1000.0;
     let file = screen.folder.join("measured.txt");
     std::fs::write(&file, "a line that can be seen\n".repeat(100)).unwrap();
     // Built with the tests of the whole workspace, beside this one.
@@ -84,7 +94,7 @@ fn an_editor_is_timed() {
     assert_eq!(row[..2], ["ours", "3"], "{out}");
     let [window, least] = [2, 3].map(|at| row[at].parse::<f64>().unwrap());
     assert!(0.0 < window && window <= least, "{out}");
-    assert!(window < 500.0, "{out}");
+    assert!(window < looking, "{looking} ms to look through all:\n{out}");
 }
 
 #[test]

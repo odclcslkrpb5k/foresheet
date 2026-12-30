@@ -1,16 +1,18 @@
-//! What has changed since git's last commit, as it is seen on the screen and worked with. The marks are told by their colours, which nothing else has.
+//! What has changed since git's last commit, as it is worked with. The old text of a change is shown in a panel, which is told by its edges.
 
 mod desk;
 
 use std::fs;
 use std::process::Command;
+use std::thread::sleep;
+use std::time::Duration;
 
 use desk::{Desk, Shown, wait_for};
 
-/// The theme's, for lines that are others, gone and new.
-const BLUE: [u8; 3] = [0x11, 0x66, 0x99];
-const RED: [u8; 3] = [0xbb, 0x11, 0x00];
-const GREEN: [u8; 3] = [0x11, 0x66, 0x33];
+/// The theme's, for the dark edges of what is raised or sunken: the panel with the old text has many.
+const SHADE: [u8; 3] = [0x6b, 0x60, 0x5b];
+/// Fewer points than those edges have, and more than typing changes.
+const EDGES: usize = 100;
 
 /// X11's names of keys.
 const ALT: u32 = 0xffe9;
@@ -18,6 +20,10 @@ const DOWN: u32 = 0xff54;
 const UP: u32 = 0xff52;
 const BACKSPACE: u32 = 0xff08;
 const ENTER: u32 = 0xff0d;
+const ESCAPE: u32 = 0xff1b;
+
+/// Longer than it takes to ask git, to compare, and to draw.
+const A_WHILE: Duration = Duration::from_millis(500);
 
 #[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
 fn git(desk: &Desk, words: &str) {
@@ -55,34 +61,64 @@ fn open(name: &str, base: &str, now: &str) -> (Desk, Shown) {
     (desk, window)
 }
 
-/// Waits until these colours are on the screen, and no other of the three.
-fn wait_for_marks(desk: &Desk, wanted: &[[u8; 3]]) {
-    wait_for(&format!("marks of {wanted:x?} alone"), || {
-        let is_right = |color| (desk.count(color) > 0) == wanted.contains(&color);
-        [BLUE, RED, GREEN].into_iter().all(is_right).then_some(())
-    });
+/// The panel with the old text, told from how the window looked without it.
+struct Panel(usize);
+
+impl Panel {
+    /// To be asked while it is closed.
+    fn new(desk: &Desk) -> Self {
+        // The first frame may not be there yet.
+        let edges = || Some(desk.count(SHADE)).filter(|edges| *edges > 0);
+        wait_for("the window's edges", edges);
+        sleep(A_WHILE);
+        Self(desk.count(SHADE))
+    }
+
+    fn is_open(&self, desk: &Desk) -> bool {
+        desk.count(SHADE) > self.0.saturating_add(EDGES)
+    }
+
+    /// Asks for the old text until there is a change to show. Git and the comparison take a moment.
+    fn open(&self, desk: &Desk) {
+        wait_for("the old text", || {
+            desk.press_with(ENTER, &[ALT]);
+            sleep(Duration::from_millis(100));
+            self.is_open(desk).then_some(())
+        });
+    }
+
+    fn wait_until_closed(&self, desk: &Desk) {
+        wait_for("the panel to close", || (!self.is_open(desk)).then_some(()));
+    }
+
+    fn stays_closed(&self, desk: &Desk) {
+        sleep(A_WHILE);
+        desk.press_with(ENTER, &[ALT]);
+        sleep(A_WHILE);
+        assert!(!self.is_open(desk), "there is no change to show");
+    }
 }
 
 #[test]
-fn marks_follow_what_is_typed_and_what_is_committed() {
-    let (desk, _window) = open("marks", "1\n2\n3\n4\n5\n6\n", "1\n2\nx\n4\n6\nnew\n");
-    wait_for_marks(&desk, &[BLUE, RED, GREEN]);
+fn changes_follow_what_is_typed_and_what_is_committed() {
+    let (desk, _window) = open("follow", "1\n2\n3\n", "1\nx\n3\n");
+    let panel = Panel::new(&desk);
+    panel.open(&desk);
     // A console, or an agent.
     git(&desk, "commit --quiet --all --message=y");
-    wait_for_marks(&desk, &[]);
+    panel.wait_until_closed(&desk);
+    panel.stays_closed(&desk);
     desk.types("x");
-    wait_for_marks(&desk, &[BLUE]);
+    panel.open(&desk);
     desk.ctrl('z');
-    wait_for_marks(&desk, &[]);
-    git(&desk, "checkout --quiet HEAD~1");
-    wait_for_marks(&desk, &[]);
+    panel.wait_until_closed(&desk);
 }
 
 #[test]
 fn the_keyboard_goes_from_change_to_change() {
     let (desk, _window) = open("goes", "1\n2\n3\n4\n5\n", "1\nb\n3\n4\ne\n");
-    wait_for_marks(&desk, &[BLUE]);
-    desk.press_with(DOWN, &[ALT]);
+    // This goes to the first.
+    Panel::new(&desk).open(&desk);
     desk.press_with(DOWN, &[ALT]);
     desk.types("x");
     // After the last comes the first, and before that the last.
@@ -96,11 +132,16 @@ fn the_keyboard_goes_from_change_to_change() {
 
 #[test]
 fn the_old_text_of_a_change_is_put_back_as_one_step() {
-    let (desk, _window) = open("back", "1\n2\n3\n4\n5\n", "1\nb\nc\n4\ne\n");
-    wait_for_marks(&desk, &[BLUE]);
+    let (desk, window) = open("back", "1\n2\n3\n4\n5\n", "1\nb\nc\n4\ne\n");
+    let panel = Panel::new(&desk);
+    panel.open(&desk);
+    desk.press(ESCAPE, false);
+    panel.wait_until_closed(&desk);
     // Not before it is seen what comes back.
     desk.press_with(BACKSPACE, &[ALT]);
-    desk.press_with(ENTER, &[ALT]);
+    sleep(A_WHILE);
+    assert_eq!(desk.windows(), [window], "with no star, as nothing was changed");
+    panel.open(&desk);
     desk.press_with(BACKSPACE, &[ALT]);
     desk.ctrl('s');
     desk.wait_for_file("repo/f.txt", "1\n2\n3\n4\ne\n");
@@ -110,12 +151,13 @@ fn the_old_text_of_a_change_is_put_back_as_one_step() {
 }
 
 #[test]
-fn a_file_that_is_added_is_all_new_and_one_that_is_not_has_no_marks() {
+fn a_file_that_is_added_is_all_new_and_one_that_is_not_has_no_changes() {
     let (desk, _window) = open("added", "1\n", "1\n");
     fs::write(desk.path("repo/new.txt"), "a\nb\n").unwrap();
     desk.asks(&["repo/new.txt"]);
     desk.wait_for(&["/new.txt"]);
-    wait_for_marks(&desk, &[]);
+    let panel = Panel::new(&desk);
+    panel.stays_closed(&desk);
     git(&desk, "add new.txt");
-    wait_for_marks(&desk, &[GREEN]);
+    panel.open(&desk);
 }

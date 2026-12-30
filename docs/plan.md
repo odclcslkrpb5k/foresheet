@@ -185,15 +185,15 @@ beside the scrollbar (owner). The shapes differ, so colour is not the only sign.
 
 **Built** (2026-12-30), but for these:
 
-- The marks are in strips of our own at both sides of the text, until the editor has them (section 10, 8). That is a workaround, against the rule in CLAUDE.md. It goes when
-  paranoid-ui has them; the owner has yet to say whether it may stay until then. Where lines are wrapped they are near their lines and not exact.
+- **There are no marks yet.** They wait for the editor to have them (owner, 2026-12-30; section 10, 8). Strips of our own beside the text were built and taken out
+  again: they worked around the toolkit, and were not exact where lines are wrapped (e4bb971 has them). Until then the status bar says how many changes there are.
 - The old text is shown below the document and not in it (section 10, 9), without the words that changed.
 - That only the line ends or the encoding differ is not said.
 - If the system has no `inotify` left, commits are noticed only when a file is opened: the toolkit does not tell when a window gets the keyboard.
 - `reftable/` is followed, and not tested.
 
 A comparison belongs to the text and the commit that it was made of. The old text is put back only into that very text, or lines typed meanwhile could be replaced (test).
-Measured by `foresheet-probe` under Xvfb and xfwm4 with a file of 20,000 lines, in git and not (cloud machine, Intel(R) Xeon(R) Processor @ 2.30GHz, 4 cores, nothing else of ours running; its load was not
+Measured while the strips were there, by `foresheet-probe` under Xvfb and xfwm4 with a file of 20,000 lines, in git and not (cloud machine, Intel(R) Xeon(R) Processor @ 2.30GHz, 4 cores, nothing else of ours running; its load was not
 noted). To open, 15 times each: median 43.6 and 43.5 ms, p95 50.5 and 50.5. A key, 40 times each: median 25.6 and 25.6 ms, p95 26.7 and 26.8.
 
 ### What is shown for which file
@@ -361,7 +361,7 @@ Each from M1 on ends with a program that can be used.
 |---|---|---|
 | M0, done but for the keys | Repository and gate. Sublime, Mousepad and our keys tried on the owner's desktop. Section 10 agreed. A program that opens one file, for goal 2 | the targets are replaced by measured ones |
 | M1 | **Replaces Mousepad:** sections 4, 5 and 9, with `changes` and `instance` | goals 1 and 2, goal 3 for one caret up to 64 MB; and the owner has used it for a week and does not go back |
-| M2, usable, see "Built" in section 6 | Git markers | goal 4, and every line of the table in section 6 has a test |
+| M2, begun: all but the marks, see "Built" in section 6 | Git markers | goal 4, and every line of the table in section 6 has a test |
 | M3 | Many carets | goal 3 for many carets, and every rule in section 7 has a test |
 | M4 | Colours | goals 2 and 3 still met |
 | M5 | Large files | goals 3 and 5; 1 GB opened, edited and saved exactly |

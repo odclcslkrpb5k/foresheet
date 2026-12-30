@@ -10,7 +10,6 @@ mod pane;
 mod program;
 mod remembered;
 mod steps;
-mod strip;
 mod window;
 
 use std::env;

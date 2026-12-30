@@ -142,12 +142,19 @@ impl Changed {
         }
     }
 
-    /// For the line at the bottom: the branch, or why there are no marks.
+    /// For the line at the bottom: the branch and how many changes there are, or why that is not known.
     pub(crate) fn say(&self) -> String {
         match &self.marks {
             None => String::new(),
             Some(Err(why)) => why.clone(),
-            Some(Ok(_)) => self.branch.clone().unwrap_or_else(|| "no branch".into()),
+            Some(Ok(found)) => {
+                let branch = self.branch.as_deref().unwrap_or("no branch");
+                match found.changes.len() {
+                    0 => branch.to_owned(),
+                    1 => format!("{branch}, 1 change"),
+                    many => format!("{branch}, {many} changes"),
+                }
+            }
         }
     }
 

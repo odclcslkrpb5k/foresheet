@@ -1,8 +1,6 @@
 //! A document as it is seen: its text, what it has to say, its search, and the line at the bottom with the menu. All that belongs to it and nothing
 //! that belongs to the window around it, so that it can be shown in another program's window and be the same there (docs/plan.md, section 9).
 
-use std::sync::Arc;
-
 use foresheet_changes::Change;
 use foresheet_instance::Place;
 use paranoid_ui::{
@@ -14,7 +12,6 @@ use crate::changed::describe;
 use crate::file::{Act, File, FileId};
 use crate::program::Message;
 use crate::remembered::Remembered;
-use crate::strip::{self, Shows, Strip};
 
 /// The least room for the old text of a change: some six lines.
 const OLD: Size = Size::new(200, 110);
@@ -27,8 +24,6 @@ pub(crate) enum Which {
     Last,
     /// The one at the caret, or the next, with its old text.
     Here,
-    /// By its number, with its old text.
-    Number(usize),
 }
 
 /// What can be done with a document.
@@ -75,7 +70,6 @@ pub(crate) struct Pane {
     pub(crate) editor: Id<Editor<Message>>,
     /// Holds the editor alone, so that another can take its place.
     room: Id<Column>,
-    wraps: bool,
     notice: Id<Panel>,
     said: Id<Label>,
     buttons: [Id<Button<Message>>; 2],
@@ -84,8 +78,6 @@ pub(crate) struct Pane {
     place: Id<Label>,
     git: Id<Label>,
     encoding: Id<Label>,
-    /// What has changed, beside what is in sight and for the whole text.
-    strips: [Id<Strip>; 2],
     old: Old,
     /// The change whose old text is shown, by its number.
     pub(crate) shown: Option<usize>,
@@ -140,16 +132,8 @@ impl Pane {
         let first = ui.add(row, Button::new("", does(Do::Act(0))).compact())?;
         let second = ui.add(row, Button::new("", does(Do::Act(1))).compact())?;
         ui.set_visible(notice, false)?;
-        let beside = ui.add_expanding(parent, Row::new().spacing(0))?;
-        let strip = |ui: &mut Ui<Message>, shows| {
-            let strip = ui.add_view(beside, Strip::new(id, shows), Size::new(strip::WIDTH, 0))?;
-            ui.limit_width(strip, strip::WIDTH)?;
-            Ok(strip)
-        };
-        let in_sight = strip(ui, Shows::InSight)?;
-        let room = ui.add_expanding(beside, Column::new())?;
+        let room = ui.add_expanding(parent, Column::new())?;
         let editor = add_editor(ui, room, file, look, at)?;
-        let strips = [in_sight, strip(ui, Shows::Whole)?];
         let old = Old::new(ui, parent, id)?;
         let find = FindBar::add(ui, parent, |what| does(Do::Find(what)))?;
         let row = ui.add(parent, Row::new())?;
@@ -164,7 +148,6 @@ impl Pane {
             file: id,
             editor,
             room,
-            wraps: look.wraps,
             notice,
             said,
             buttons,
@@ -173,7 +156,6 @@ impl Pane {
             place,
             git,
             encoding,
-            strips,
             old,
             shown,
         })
@@ -189,7 +171,6 @@ impl Pane {
         let at = ui.view(self.editor)?.place();
         ui.remove(self.editor)?;
         self.editor = add_editor(ui, self.room, file, look, Some(at))?;
-        self.wraps = look.wraps;
         self.tell(ui, file)
     }
 
@@ -210,19 +191,7 @@ impl Pane {
         };
         ui.set_text(self.encoding, &format!("{}   {ends}", file.encoding()))?;
         ui.set_text(self.git, &file.changed.say())?;
-        let (changes, lines) = (file.changed.changes(), file.text.copy().lines());
-        for strip in self.strips {
-            ui.update_view(strip, |strip| strip.set(Arc::clone(&changes), lines, self.wraps))?;
-        }
-        self.follow(ui)?;
         self.tell_place(ui, file)
-    }
-
-    /// The strip beside the text goes where that is. To be asked after each frame, as there are many ways to scroll, and it costs nothing.
-    pub(crate) fn follow(&self, ui: &mut Ui<Message>) -> Result<(), UiError> {
-        let in_sight = ui.view(self.editor)?.in_sight();
-        let [strip, _] = self.strips;
-        ui.update_view(strip, |strip| strip.look(in_sight))
     }
 
     /// Goes to a change, and shows its old text if that is wanted or shown already.

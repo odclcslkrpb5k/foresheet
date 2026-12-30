@@ -12,8 +12,8 @@ In priority order, it aims for:
 4. **Showing what changed in git,** rightly and as it happens.
 5. **Large files** that stay usable.
 
-**Status: begun.** It is a plain editor by now: tabs that move between windows, find and replace, a menu, what other programs write, what was not saved is there again after a crash, and marks
-show what has changed since git's last commit. There are no colours yet. [The plan](docs/plan.md) has the design, the milestones, and what is still open.
+**Status: begun.** It is a plain editor by now: tabs that move between windows, find and replace, a menu, what other programs write, what was not saved is there again after a crash, and what has
+changed since git's last commit can be gone through, read and put back. There are no colours yet. [The plan](docs/plan.md) has the design, the milestones, and what is still open.
 
 It follows the [Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typescript) and is built on
 [paranoid-ui](https://github.com/odclcslkrpb5k/paranoid-ui).
@@ -36,7 +36,7 @@ edited, as git: `git config core.editor 'foresheet --wait'`.
 | Ctrl+F, F3, Shift+F3, Escape | find and replace, the next, the one before, close the bar |
 | Ctrl+G | go to a line |
 | Alt+Down, Alt+Up | the next change since the last commit, the one before |
-| Alt+Enter, or a click on a mark | the old text of a change |
+| Alt+Enter | the old text of a change |
 | Alt+Backspace | puts the old text back, while it is shown |
 | Ctrl+Z, Ctrl+Shift+Z | undo, redo |
 

@@ -11,8 +11,8 @@ foresheet-instance::serve 3
 foresheet-instance::target 7
 foresheet-probe::bin/foresheet-probe 2
 foresheet-probe::screen 2
-foresheet::bin/foresheet 8
+foresheet::bin/foresheet 7
+foresheet::changes 4
 foresheet::cli 5
 foresheet::editing 14
-foresheet::marks 4
 foresheet::one_program 8
