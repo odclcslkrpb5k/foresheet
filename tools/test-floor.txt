@@ -1,0 +1,7 @@
+# How many tests each test binary has (TS-6). After adding tests, run test-floor --record; the
+# commit that lowers a count says why. A 0 records a binary with none of its own:
+# what is in src/ is tested from tests/.
+foresheet::bin/foresheet 0
+foresheet::cli 5
+foresheet-instance 0
+foresheet-instance::target 7

@@ -1,0 +1,38 @@
+# One planted bug per check, and what must catch it: `name|gate step|reason` (TS-5). A new check in
+# the gate gets a line here and a function in tools/plants.sh.
+ceiling-seconds: 600
+uncounted: Cargo.lock
+quick-step: format > *.rs > rustfmt --check {changed}
+quick-step: format > rustfmt.toml > cargo fmt --all --check
+named-in: tests > *.rs
+
+unreviewed_tool|tool reviews|docs/tool-reviews.md has no "## 0{40}"
+inexact_pin|structure|not an exact pin: proptest
+uninherited_dependency|structure|not inherited from the workspace: proptest
+short_git_commit|structure|a git dependency with no full commit
+forgotten_crate|structure|panic-crates.txt: list foresheet-instance, or say why not
+member_without_lints|workspace lints|crates/app/Cargo.toml: has no "\[lints\] workspace = true"
+hidden_character|hidden characters|crates/app/src/main.rs:[0-9]+: a literal U\+202E
+unexplained_constant|constants|MOST has no comment
+secret|secrets|AKIA
+unquoted_variable|shell scripts|SC2086
+script_not_executable|shell scripts|tools/deny: not committed executable
+stale_plant|plants still apply|unformatted +the plant changed nothing
+unformatted|format|^Diff in .*/instance/src/target.rs
+unwrap|clippy|used `unwrap\(\)` on
+unsafe_block|clippy|usage of an `unsafe` block
+unchecked_sum|clippy|arithmetic operation that can potentially result in unexpected side-effects
+manifest_warning|clippy|unused manifest key: package.planted
+refused_licence|dependencies|license is not explicitly allowed
+dev_dependencies_unseen|dependencies|< proptest@
+debug_only|release build|planted: not in release
+new_panic|panic sites|new: +foresheet-instance: 
+unexplained_dependency|structure|dependencies.md: say why there is proptest
+existing_name_loses|tests|a_file_of_that_very_name_wins
+sign_is_a_number|tests|what_is_no_place_is_part_of_the_name
+column_behind_return|tests|a_place_is_a_byte_of_the_text
+endless_loop|tests|TIMEOUT .*a_place_is_read_as_compilers_write_it
+too_long_is_cut|tests|a_file_too_long_for_the_editor_is_refused_and_not_cut
+never_shown|tests|TIMEOUT .*a_file_is_shown_and_the_time_is_told
+wrong_status|tests|what_cannot_be_read_ends_the_program_with_the_reason
+lost_test|test floor|foresheet-instance::target has 6 tests and a floor of 7

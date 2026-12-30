@@ -1,0 +1,40 @@
+# shellcheck shell=bash
+# The planted bugs that tools/plants.txt names. prove-checks runs each one in a copy of the tree.
+# shellcheck disable=SC2329 # prove-checks calls each function by its name
+
+target=crates/instance/src/target.rs
+main=crates/app/src/main.rs
+
+plant_unreviewed_tool() { sed -i -E 's/^(ARG PARANOID_TOOLS_REV=).*/\10000000000000000000000000000000000000000/' Dockerfile; }
+plant_inexact_pin() { sed -i 's/^proptest = { version = "=/proptest = { version = "/' Cargo.toml; }
+plant_uninherited_dependency() { sed -i 's/^proptest.workspace = true/proptest = "=1.12.0"/' crates/instance/Cargo.toml; }
+plant_short_git_commit() { sed -i 's|^proptest = .*|proptest = { git = "https://example.invalid/proptest", rev = "0123456" }|' Cargo.toml; }
+plant_forgotten_crate() { sed -i '/^foresheet-instance$/d' tools/panic-crates.txt; }
+plant_member_without_lints() { sed -i '/^\[lints\]/,$d' crates/app/Cargo.toml; }
+plant_hidden_character() { printf '// \342\200\256\n' >> "$main"; }
+plant_unexplained_constant() { sed -i '/^\/\/\/ The longest file/d' "$main"; }
+plant_secret() { printf '// %s%s\n' AKIA ABCDEFGHIJKLMNOP >> "$main"; }
+# shellcheck disable=SC2016 # the variable is for the planted script
+plant_unquoted_variable() { sed -i 's|^copy=.*|copy=$PWD/.cache/deny; ls $copy|' tools/deny; }
+plant_script_not_executable() { chmod -x tools/deny; }
+plant_stale_plant() { sed -i 's/use std::ffi::OsStr;\$/use std::absent;$/' tools/plants.sh; }
+plant_unformatted() { sed -i 's/^use std::ffi::OsStr;$/use   std::ffi::OsStr;/' "$target"; }
+plant_unwrap() { sed -i 's/number.strip_prefix(b":")?/number.strip_prefix(b":").unwrap()/' "$target"; }
+plant_unsafe_block() { printf '\npub fn planted() {\n    unsafe { std::hint::unreachable_unchecked() }\n}\n' >> "$target"; }
+plant_unchecked_sum() { sed -i 's/start.saturating_add(within)/start + within/' "$target"; }
+plant_manifest_warning() { sed -i 's/^publish.workspace = true/&\nplanted = true/' crates/app/Cargo.toml; }
+plant_refused_licence() { sed -i 's/^allow = \["MIT", /allow = [/' deny.toml; }
+plant_dev_dependencies_unseen() { sed -i '/dev-dependencies\\\]/d' tools/deny; }
+plant_debug_only() { printf '\n#[cfg(not(debug_assertions))]\ncompile_error!("planted: not in release");\n' >> "$target"; }
+# In the release build alone, which is the one panic-sites reads: the tests would catch it first.
+plant_new_panic() { sed -i 's/^    let colon = word.iter()/    #[cfg(not(debug_assertions))]\n    let _ = word.split_at(3);\n&/' "$target"; }
+# shellcheck disable=SC2016 # the backquotes are the table's
+plant_unexplained_dependency() { sed -i '/^| `proptest`/d' docs/dependencies.md; }
+plant_existing_name_loses() { sed -i 's/split(word.as_bytes()).filter(|_| !is_there(whole))/split(word.as_bytes()).filter(|_| !is_there(whole) || !word.is_empty())/' "$target"; }
+plant_sign_is_a_number() { sed -i 's/number.iter().all(u8::is_ascii_digit)/number.iter().all(|c| c.is_ascii_digit() || *c == b'\''+'\'')/' "$target"; }
+plant_column_behind_return() { sed -i "s/line.strip_suffix('.r')/line.strip_suffix('x')/" "$target"; }
+plant_endless_loop() { sed -i 's/^    let is_name = /    while std::hint::black_box(true) {\n        std::hint::spin_loop();\n    }\n&/' "$target"; }
+plant_too_long_is_cut() { sed -i 's/^const MOST: usize = 64 << 20;/const MOST: usize = 65 << 20;/' "$main"; }
+plant_never_shown() { sed -i 's/if self.ends_when_shown => {/if !self.ends_when_shown => {/' "$main"; }
+plant_wrong_status() { sed -i 's/ExitCode::FAILURE/ExitCode::from(3)/' "$main"; }
+plant_lost_test() { sed -i '/^fn a_place_is_a_byte_of_the_text/,/^}/d' crates/instance/tests/target.rs; sed -i 'N;/^#\[test\]\n$/d;P;D' crates/instance/tests/target.rs; }

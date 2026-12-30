@@ -1,0 +1,343 @@
+# Foresheet: plan
+
+Status: **approved by the owner, 2026-12-30** (draft 3, after a red team of four: section 15). M0 is begun: the gate, reading `FILE:LINE:COLUMN`, and a
+program that shows one file.
+
+A text editor for Linux (X11), in Rust. It replaces Mousepad for small, quick edits, shows what changed in git
+as VS Code does, and has Sublime Text's many carets.
+
+The *foresheet* is the rope that controls the foresail, as the mainsheet does the mainsail; and a sheet is what
+comes off the press (name: owner, 2026-12-28).
+
+**Who decided what.** "Owner" marks the owner's decisions. All else is proposed, the numbers among them.
+
+## 1. Goals, in order (order: owner, 2026-12-28)
+
+| | Goal | Measure | Target (proposed) |
+|---|---|---|---|
+| 1 | Never lose text | the program is killed, the disk is full, another program writes the file | at most the last 2 s of typing, 10 s if it never pauses; the file on disk whole, or a copy beside it (section 5) |
+| 2 | Quick to open | exec to the first frame with the text, 100 KB, owner's desktop, no Foresheet running | 140 ms median (Cartouche's figure there) |
+| | | the same with one running: exec to the tab being there | 50 ms median |
+| 3 | Quick to type in | a letter, up to 100 MB, one caret, 2560x1440 | 4 ms at p95 |
+| | | Enter, or a key that scrolls | 8 ms at p95 |
+| | | typing or deleting with 10,000 carets in 10 MB | 16 ms at p95 |
+| 4 | Git markers that are right, and live | section 6 | markers applied to the old text give the new one: always |
+| | | a key, or a commit made elsewhere, to new markers, up to 1 MB | 100 ms; 1 s |
+| 5 | Large files | 100 MB, in the system's cache: exec to a window; to the text, ready to edit | 200 ms; 1 s |
+
+- **Goal 3 is measured** from the key's event to the frame handed to the X server and copied. The compositor and an
+  input method come on top and are not ours. It is measured with all that a user has on: the bar, colours, markers, an open search.
+- **100 MB is a large file, and 1 GB extremely rare** (owner). 1 GB has to open, be edited and be saved exactly, without a speed target.
+- There is no hurry (owner). A milestone ends when it is right.
+
+**Not planned:** language servers, plugins, a terminal, a project tree, staging and committing, printing, a hex view.
+
+## 2. What exists already
+
+Rust, paranoid-ui with its `Editor`, and its crate for documents. The toolkit's plan for Chase already calls this program
+"an application around the same widget". What is missing is built there, by agreement with its session, and not worked around here.
+
+The widget at paranoid-ui 384599f, without a display, on a shared cloud machine (Xeon, 2.1 GHz), window 1000x800. One run, files
+probably in the cache; a key is the median of 200:
+
+| | 11 MB | 100 MB | 100 MB in one line | 1 GB |
+|---|---|---|---|---|
+| Read the file | 22 ms | 251 ms (796 on another run, probably not in the cache) | 216 ms | 2.4 s |
+| Load the editor (blocks the window) | 22 ms | 303 ms | 101 ms | 2.5 s |
+| A letter in the middle, with layout and paint | 0.28 ms | 3.1 to 3.4 ms | 2.5 ms | 47 ms |
+| The same with the fix below | 0.08 ms | 0.23 to 0.34 ms | | |
+| Copy the text for a thread | 6 ms | 65 to 77 ms | 51 ms | 775 ms |
+| Memory once loaded | 21 MB | 152 MB | 102 MB | 1.5 GB |
+
+- **Why a key is slow:** the widget looks up each line in sight from the start of the file, 226 times a key. A trial of some ten
+  lines, which goes from one line to the next instead, made it ten times as fast. Draft 1 blamed something else and
+  asked for a tree. A tree is not needed for any goal here.
+- **10,000 carets:** letters put in one by one took 56 ms in 11 MB; a trial that makes one pass took 3.5.
+- **What is really missing is a copy that costs nothing.** Saving, recovery, markers, colours and finding work on threads, and
+  each needs the text. A copy holds up the window for 65 ms at 100 MB.
+- **In one line of 100 MB** the widget's `line_and_column` takes 344 ms, which the bar would ask for at each move.
+
+## 3. Decisions
+
+- **One running program has all windows,** since a file opens as a tab in it and tabs move between windows (owner, 2026-12-28).
+  The price: a crash takes every window with it. Recovery answers that (Protect). Processes for each window were weighed (Eliminate)
+  and cannot give a tab with its history to another.
+- **The command is never the program** (section 4).
+- **Saving is by Ctrl+S only,** with the recovery file for accidents, as was decided for Galley.
+- **No program that a repository names is ever run** (section 6).
+- **A failure costs only its own part.** `panic = "unwind"`. Colours, markers and git run on threads that are watched: one that
+  panics or takes too long ends that feature for that document, and the bar says so. Texts are never on such a thread, only copies.
+- **`unsafe` is forbidden** in every crate, and every dependency gets a row with its `unsafe` counted.
+- **Nothing is copied from the Mousepad fork.** Mousepad is GPL and this family is MIT. Its behaviour is used, not its code.
+
+## 4. One program, its windows and tabs
+
+**Opening a file** (owner, 2026-12-28): it becomes a new tab in the window of Foresheet that had the keyboard last, which comes to
+the front. If none is running, it starts.
+
+- A file that is open already has its tab selected. Whether two names are one file is asked of the system anew each time, since
+  saving puts a new file in the place of the old.
+- An untitled tab that nobody has typed in is used.
+- `--new-window`; `--wait`, so that git can use Foresheet for its messages.
+- **`FILE:LINE:COLUMN`,** as compilers and agents write it. A file that has that very name wins. A name that does not exist opens a new
+  document of that name. Pipes and `/dev/fd` are refused by the command, plainly.
+
+**The command only asks.** `foresheet` sends what is wanted and ends. If nobody listens, it starts the program detached: a session of
+its own, no terminal, and an environment without any `GIT_*`. Otherwise the first `git commit` would own all windows,
+wait for all of them, end them at Ctrl+C, and leave its `GIT_DIR` behind, by which markers were read from the wrong repository (tried).
+
+- **The socket** is in the user's runtime folder, one for each display (`:0.0` is `:0`), held by a lock that the system lets go of when a
+  program dies. Two that start at once make one (test). Only this user is answered. Without a runtime folder, or as root, there is no
+  sharing: a program of its own.
+- **A message** has a limit, is read whole or refused, and is fuzzed. It has: what to open and where, new window or not, wait or not, the
+  launch token. Paths are absolute, and bytes. **Answers:** opened, refused with a reason, closed.
+- **The window's thread answers, once the tab is there.** A thread of the socket alone would say yes for a frozen window.
+- **No answer in 2 s:** the command hangs up and starts a program of its own that says so. The first one looks whether
+  the command still waits before it opens anything, so a file is not opened twice. A refused or broken connection means: try for the
+  lock again. Tested with a program that is stopped and goes on.
+- **`--wait` ends well only on "closed".** If the program dies it ends with an error, so that git does not commit half a message.
+
+**Tabs** can be dragged into another order, to another window, and out to make a window (owner). By menu and key as well.
+
+- **All of the document moves:** text, carets, scroll position, undo, unsaved changes, markers, recovery, watcher. Nothing is read again.
+- The order: it is in the new window before it leaves the old, and no window closes while a drag is on. The toolkit's windows
+  own their widgets, so this is a rule with a test (Engineer). A text that no window owns would be Eliminate, and is asked first (section 10).
+- A window whose last tab leaves closes. Escape changes nothing. Dropped on another program it makes a window here, and that
+  program is given nothing.
+
+## 5. Never losing text
+
+**Unsaved** is a fact of the document: the text was changed, or its file is gone or not readable any more. The widget knows only the
+first. It decides the title, the question at closing, and recovery.
+
+**Closing** (owner, 2026-12-30):
+
+- A tab with unsaved changes asks: save, discard, cancel. A window asks once, with a list. Closing waits for a save that
+  is under way, and does not close if that fails.
+- Logging out, SIGTERM and losing the X server ask nothing: every unsaved text is written to recovery before the program ends, and
+  offered at the next start.
+- After an ordinary end nothing is opened again. After a crash everything is, tabs without changes too: a session file for each running
+  program, with a lock like recovery's, has windows, tabs, places and carets.
+
+**Another program wrote the file:**
+
+- **Nothing unsaved here:** the new text is taken at once, exactly, its line ends too, as differences in one step to undo. Caret and view stay.
+  After it, our text is the file's, byte for byte (test). With `replace` alone it was not: a file changed from CRLF to LF was
+  saved as CRLF again (tried).
+- **Going back past such a step** takes away what the other program wrote. The bar says so, and the next save asks.
+- **Unsaved changes here:** a bar offers the differences, mine, or theirs. Ctrl+S asks before it replaces what somebody else wrote.
+- **Deleted, renamed, or no text any more:** the text stays, and is unsaved.
+
+**Saving:**
+
+- In one step, by the document crate. Where that cannot be (a second name, another owner, a folder that may not be written in),
+  it writes into the file, and 1 of 25 programs killed then left half of each (tried). So: **first a recovery copy that is
+  known to be on the disk, then the write.**
+- Save As, onto a file open in another tab: refused, and that tab is shown.
+
+**Recovery:**
+
+- When it does not work, a bar stays until it does. After a full disk it is tried again by itself.
+- One file of another user's in its folder must not end it for all documents, as it does today (tried).
+- Over 16 MB only the changes since the last save should be kept, and not the whole text each time.
+- A file over 16 MB that changes is announced and read when asked for: a growing log would be read all the time.
+- **Watching** takes one of the system's 128 watches for each file today, so the 127th open file had none (tried). One for all is asked for.
+
+## 6. Git markers
+
+**Compared with `HEAD`** (owner). A green bar for added lines, a blue one for changed ones, a red wedge where lines are gone, in the gutter and
+beside the scrollbar (owner). The shapes differ, so colour is not the only sign. Better than the fork:
+
+- they follow each key, before saving;
+- the old text opens in the document, below the line, with the words that changed; it can be copied, or put back as one step to undo;
+- keys for the next and the previous change.
+
+### What is shown for which file
+
+| File | Markers |
+|---|---|
+| In `HEAD` | the differences |
+| In the index, not in `HEAD`; renamed | all added, as `git diff HEAD` has it |
+| Untracked, ignored, no commit yet, bare repository, inside `.git` | none; the bar says "not in git" |
+| Only line ends, or only the encoding, differ | none, said once in the bar |
+| `working-tree-encoding` | the old text is read as UTF-8, and compared |
+| Git LFS, a filter, `ident` | none, with the reason |
+| A link | those of the file it leads to |
+| Over 5 MB here or in `HEAD`, or too different to work out in time | none, with the reason |
+
+The fork shows an untracked file as all added. Here it shows nothing, like `git diff`, and `check-ignore` is not needed (Eliminate).
+Wrong markers are worse than none.
+
+### Asking git
+
+A repository's own configuration can name programs, and opening one file of an unpacked archive is enough. Tried on git 2.43:
+`cat-file --filters` ran a filter, `check-ignore` and `ls-files` ran `core.fsmonitor` (the fork calls the first two), and a repository that
+says it is a *partial clone* with an object missing had even `cat-file blob` run a program, and reach the network. So one function makes every call
+(Eliminate), and it always:
+
+- runs only `rev-parse`, `cat-file` with an object's number, and `check-attr`, never with `--filters`;
+- passes `--no-pager -c core.fsmonitor=false -c core.bigFileThreshold=...`;
+- **makes the environment from nothing:** `PATH`, `HOME`, `XDG_CONFIG_HOME`, `LC_ALL=C`, `GIT_NO_LAZY_FETCH=1`, and `GIT_ALLOW_PROTOCOL` empty. Either of the
+  last two stopped the partial clone; an old git may not know the first;
+- goes by the file's real folder and `HEAD:./name`, and gives up if the work tree git names does not hold the file;
+- has 2 s, a limit on what it reads, no input, and a process group of its own that is ended whole. A pipe in the place of `.gitattributes` held git for
+  ever, and 8.5 MB of repository gave a file of 2 GB (tried). The size is asked for before the contents.
+
+The gate has a repository with a trap for each of these, one for each way git can fetch included (Engineer).
+
+### The difference
+
+- **Our own, in `changes`:** safe Rust, from the published algorithms and not from git's code, which is GPL. `imara-diff` was the first candidate. It
+  cannot be stopped (two files of 4 MB with many equal lines were not done in 40 s), and has `unsafe` that hostile text would drive, in the
+  process that holds every unsaved text.
+- It looks at the clock as it works. Only the newest text counts, one runs at a time for a document, and for a key only the lines between what is equal at
+  the start and at the end are compared.
+- **How it is judged** (owner, 2026-12-30): "0 lines different from `git diff`" was the wrong goal. Several answers are right, git's depends on the
+  user's settings, and `imara-diff` differed from it in 1.7% of 2,916 pairs of files from the owner's repositories. Instead: the markers applied to the old text give the new one,
+  always (property test). And on those pairs the marked lines are the same as with
+  `git diff --no-ext-diff --no-textconv --text -U0 --diff-algorithm=histogram` in 99% of the files, never with more than twice as many lines.
+
+### Commits made elsewhere
+
+Folders are watched, since git replaces files: `HEAD`, its log, the branch's own reference, the packed ones, `reftable/`, and the attributes. With logs
+switched off only the branch's reference changes; with `reftable` only that folder does (tried). Looked at again when the window gets the keyboard.
+Worktrees and submodules are tests.
+
+## 7. Many carets, as in Sublime Text
+
+| Keys | Does | |
+|---|---|---|
+| Ctrl+D | the word, then the next that is the same | 1 |
+| Ctrl+K Ctrl+D | leaves this one out and goes on | 2 |
+| Alt+F3 | all that are the same | 1, 3 |
+| Alt+Enter while finding | all that are found | 2 |
+| Ctrl+Shift+L | a caret for each selected line | 1 |
+| Alt+Shift+Up, Down | another caret above, below | 1, 3 |
+| Ctrl+click, Ctrl+drag | another caret, another selection | 2 |
+| Shift+right drag, middle drag | a column | 2 |
+| Ctrl+U | takes back the last change of the carets | 1 |
+| Escape | one caret | 2 |
+
+1: found in Sublime's or its community's documentation. 2: from memory. 3: Xfce may take it for itself (Alt+F3 is its application finder,
+from memory). All are tried in M0, in Sublime and on the owner's desktop. Each is in the menu too, and one that never arrives gets another key.
+
+The rules are what makes it the standard:
+
+- **Each caret's change is worked out on the text before the key,** and all are made in one pass. Ranges that overlap are united; what is done to lines is
+  done to each line once. Tabs as spaces go by the column that results.
+- **Overlapping selections become one,** and so does a caret that touches a selection. Two selections that only touch stay two, or "all that are the
+  same" in `aaaa` would be one. The later made gives the direction.
+- **Undo** goes by words typed, as with one caret, as long as the carets are the same ones, and brings them back. One key is never two
+  steps. A step's true size counts against the limit.
+- **Up and Down** keep the column of each caret for itself.
+- **Copying from N and pasting into N** gives each its own, also when N lines come from another program. Otherwise each gets all. Other programs
+  get them joined by line ends. A caret that selects nothing copies its line.
+- **An input method** shows what is being written at one caret, and types it at all.
+- **At most 10,000 carets.** "All" beyond that says so and offers to replace instead: 100 MB have millions of an `e`.
+- The test's model does this on a plain string, and compares text, carets, undo and redo.
+
+Moving 10,000 carets up or down lays out as many lines, some 20 to 30 ms. That has no target, and is measured in M3.
+
+## 8. Colours for code
+
+- **Grammars** are those that Galley ships, by `syntect`. Whether that becomes a crate for both is asked of its session.
+- **On a thread, after the first frame,** and stopped when the text changes or the tab closes.
+- `syntect` took 1 s for 0.35 MB of Rust, and 500 to 800 bytes for each line's state (tried). So: a state is kept for every 64th line, **files
+  over 1 MB stay plain,** as do lines over 4 KiB, and Galley's limit on time holds here too.
+- Far down, as with `FILE:LINE`, colours begin with a guess and are put right when the thread gets there.
+
+## 9. What Mousepad has
+
+| | |
+|---|---|
+| Kept | new, open, save, save as, save all, reload; recent files; dropping a file in; tabs and detaching; find and replace; go to line; line numbers; wrapping; tabs or spaces, found from the file; encodings; line ends; text size; the desktop file with its types |
+| Left out | printing, plugins, spell checking, its colour schemes (the toolkit's themes follow the desktop) |
+
+The bar at the bottom: line and column, carets, encoding, line ends, indentation, branch, and why something is not there. In lines over 64 KiB the
+column is shown as "far".
+
+Until M5, a file over 64 MB is refused, plainly. The widget alone would leave out the rest with a beep, and a save would then cut the file.
+
+## 10. Asked of paranoid-ui
+
+In full, with what each has to do: [toolkit-needs.md](toolkit-needs.md). For its session to review. It is more than draft 2 said.
+
+| | What | For |
+|---|---|---|
+| 1 | **A text that can be shared:** a copy that costs nothing, goes to threads, and has its version; blocks shared and copied when written to. And: can a text live outside a window? Asked first, as all else rests on it | M1 |
+| 2 | **Going from line to line** in `show`, in place of 226 searches (ten lines, tried) | M1 |
+| 3 | **Several ranges in one step,** with caret and view kept, line ends as given, and a mark on a step that another program caused | M1 |
+| 4 | **Tabs that move between windows, and out.** `TabBar` changes the order only, and `Ui::remove` destroys | M1 |
+| 5 | **Raising a window by a token given to another process.** `raise` takes only its own | M1 |
+| 6 | Documents: a copy that is known to be written, one that is waited for, trying again after a full disk, passing over another user's files; whether a save will be in place; one watcher for all | M1 |
+| 7 | **Marks in the gutter and beside the scrollbar,** with clicks. **A block between two lines** that is not text | M2 |
+| 8 | **Changes for several followers,** by version. `take_edits` serves one | M2 |
+| 9 | **Many carets,** with one entry in the log for one key; pasting with the middle button when it is let go, so that it can also drag | M3 |
+| 10 | `restyle` by lines | M4 |
+| 11 | Loading and finding on threads; columns in very long lines; recovery by changes; watching without reading | M5 |
+
+Galley uses the same widget: what changes for it is said to its session. `program.last_used()` is there already.
+
+## 11. Layout and gate
+
+From the standard's Rust starter: exact pins, offline gate in a container, planted bugs, panic inventory, test floor.
+
+| Crate | Is |
+|---|---|
+| `app` | windows, tabs, keys, messages, the session file |
+| `changes` | the difference between two texts. No files, no git. Fuzzed |
+| `git` | the only one that starts git |
+| `instance` | the command's side, the lock, the socket and its messages. Fuzzed |
+| `colours` | grammars, on a thread |
+
+Tests drive the program through `Ui` without a display. Under Xvfb, with a window manager: tabs between windows, two starts at once, a stopped
+program, kill, SIGTERM, a lost X server, a full disk, other programs' writes, commits made elsewhere.
+
+## 12. Milestones
+
+Each from M1 on ends with a program that can be used.
+
+| | What | Done when |
+|---|---|---|
+| M0 | Repository and gate. Sublime, Mousepad and our keys tried on the owner's desktop. Section 10 agreed. A program that opens one file, for goal 2 | the targets are replaced by measured ones |
+| M1 | **Replaces Mousepad:** sections 4, 5 and 9, with `changes` and `instance` | goals 1 and 2, goal 3 for one caret up to 64 MB; and the owner has used it for a week and does not go back |
+| M2 | Git markers | goal 4, and every line of the table in section 6 has a test |
+| M3 | Many carets | goal 3 for many carets, and every rule in section 7 has a test |
+| M4 | Colours | goals 2 and 3 still met |
+| M5 | Large files | goals 3 and 5; 1 GB opened, edited and saved exactly |
+
+## 13. Risks
+
+- **M1 waits for paranoid-ui** more than it seemed: items 1 to 6. The owner has put them first (2026-12-30), and Chase, which was before them in its queue,
+  has been built meanwhile.
+- **Start-up is mostly not ours.** Of Cartouche's 140 ms most is the window manager, and the toolkit's first picture took about
+  100 ms on the owner's laptop, for reasons not known. M0 finds out before anything rests on it.
+- **One crash ends all windows** (section 3).
+- **Our own difference** is code that others have already written. It is small, and the price of being able to stop it.
+- **It grows into an IDE.** The list in section 1 is there to say no with.
+
+## 14. Decided with the approval (owner, 2026-12-30)
+
+1. **Closing with unsaved changes** asks, as Mousepad does.
+2. **Markers** are always correct, and the same lines as git's in 99% of files.
+3. **In paranoid-ui, what Foresheet needs goes first.**
+
+## 15. Red team
+
+Draft 2 was read on 2026-12-28 by four reviewers who had not written it, three of them with trials: losing text, git and security, speed, and coherence. They
+made 58 findings, some of them the same. The author repeated five of those that mattered most, marked *; all held.
+
+| Draft 2 said | Found |
+|---|---|
+| With `fsmonitor` off, git runs nothing | * A partial clone ran a program. Found by two of them |
+| A key is slow because all blocks are walked; carets need a tree | * It is 226 searches for a key; ten lines cure it |
+| Another program's text is "applied as differences" | * Line ends came back wrong at the next save |
+| | * And it took a step for each range, not one for all |
+| The first `foresheet` becomes the program | * It would keep `git commit` waiting, and git's environment gave the wrong repository's text |
+| A document belongs to the program, not to a window | Not possible with the toolkit, and not asked for |
+| M1 needs one thing of the toolkit | Six |
+| 0 lines different from `git diff`, by `imara-diff` | 1.7% of files differ, and it cannot be stopped |
+| Colours up to 10 MB | 28 s |
+| Nothing | Closing, Save As, the session file, untracked files, limits for git, threads that fail |
+
+Not tried by anybody: a real display, power loss, network drives, `sudo`, sparse checkouts, a rebase under way.
