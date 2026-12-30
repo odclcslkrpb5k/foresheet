@@ -65,3 +65,9 @@ plant_nothing_kept_at_the_end() { sed -i '/^    fn drop(&mut self) {/,/^    }/s/
 plant_failed_name_stays() { sed -i 's/(self.document, self.over, self.watch) = (document, over, watch);/(self.over, self.watch) = (over, watch);\n            drop(document);/' crates/app/src/file.rs; }
 plant_window_in_documents_menu() { sed -i 's/^    if around.is_some() {/    if around.is_some() || has_name {/' crates/app/src/pane.rs; }
 plant_copy_not_waited_for() { sed -i 's/let about = if !has_copy /let about = if has_copy /' crates/app/src/file.rs; }
+plant_git_fetches() { sed -i '/GIT_NO_LAZY_FETCH/d; /GIT_ALLOW_PROTOCOL/d' crates/git/src/command.rs; }
+plant_git_filter_ignored() { sed -i 's/b"unspecified" | b"unset"/b"unspecified" | b"unset" | b"trap"/' crates/git/src/lib.rs; }
+plant_git_waited_for() { sed -i 's/^const PATIENCE: Duration = Duration::from_secs(2)/const PATIENCE: Duration = Duration::from_secs(12)/' crates/git/src/command.rs; }
+plant_save_taken_for_commit() { sed -i 's/(!folder.is_users || \*is_attributes)/(!folder.is_users || !*is_attributes)/' crates/git/src/follow.rs; }
+plant_put_back_into_another_text() { sed -i 's/(found.number == text.number())/(found.number <= text.number())/' crates/app/src/changed.rs; }
+plant_commit_not_heard() { sed -i 's/file\.ask_git();/file.put_back(usize::MAX);/' "$program"; }

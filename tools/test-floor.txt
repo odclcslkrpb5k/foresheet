@@ -3,13 +3,16 @@
 # what is in src/ is tested from tests/.
 foresheet-changes 0
 foresheet-changes::changes 7
+foresheet-git 0
+foresheet-git::git 11
 foresheet-instance 2
 foresheet-instance::ask 4
 foresheet-instance::serve 3
 foresheet-instance::target 7
 foresheet-probe::bin/foresheet-probe 2
 foresheet-probe::screen 2
-foresheet::bin/foresheet 3
+foresheet::bin/foresheet 8
 foresheet::cli 5
 foresheet::editing 14
+foresheet::marks 4
 foresheet::one_program 8

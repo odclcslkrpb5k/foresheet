@@ -61,6 +61,7 @@ name = "foresheet"
 version = "0.1.0"
 dependencies = [
  "foresheet-changes",
+ "foresheet-git",
  "foresheet-instance",
  "paranoid-ui",
  "paranoid-ui-document",
@@ -73,6 +74,13 @@ name = "foresheet-changes"
 version = "0.1.0"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "foresheet-git"
+version = "0.1.0"
+dependencies = [
+ "rustix",
 ]
 
 [[package]]

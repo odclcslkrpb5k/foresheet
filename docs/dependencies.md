@@ -9,7 +9,7 @@ justified in [its own list](https://github.com/odclcslkrpb5k/paranoid-ui/blob/e4
 
 | Crate | Version | Unsafe | Used by | Why | What else there was |
 |---|---|---|---|---|---|
-| `rustix` | 1.1.6 | 1616 | `foresheet-instance` | Who is on the other end of a socket, who we are, and a session of one's own, as safe functions. The version that paranoid-ui has. | `nix`: the same through the C library |
+| `rustix` | 1.1.6 | 1616 | `foresheet-instance`, `foresheet-git` | Who is on the other end of a socket, who we are, and a session of one's own; waiting for a program with a deadline and ending its group; `inotify`. All as safe functions. The version that paranoid-ui has. | `nix`: the same through the C library |
 | `x11rb` | 0.14.0 | 69 | `foresheet-probe`, which nobody is given | Looks at windows and presses keys, to measure editors from outside. The version that paranoid-ui has, where its own `unsafe` is off. | |
 | `proptest` | 1.12.0 | 5 | tests | Properties of every parser (TS-16). | |
 

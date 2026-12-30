@@ -8,5 +8,5 @@ slow-timeout = { period = "10s", terminate-after = 6 }
 x-servers = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = "binary_id(foresheet::one_program) | binary_id(foresheet::editing) | binary_id(foresheet::cli) | binary_id(foresheet-probe::screen)"
+filter = "kind(test) & (package(foresheet) | package(foresheet-probe))"
 test-group = "x-servers"

@@ -14,7 +14,8 @@ use rustix::process::{Pid, Signal, kill_process};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{
     AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ClientMessageEvent, ConnectionExt as _,
-    EventMask, InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT, MapState,
+    EventMask, ImageFormat, InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT,
+    MapState,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
@@ -157,7 +158,7 @@ impl Desk {
         self.press_with(sign.into(), &[0xffe3, 0xffe1]);
     }
 
-    fn press_with(&self, keysym: u32, held: &[u32]) {
+    pub(crate) fn press_with(&self, keysym: u32, held: &[u32]) {
         let setup = self.x.setup();
         let first = setup.min_keycode;
         let count = setup.max_keycode.saturating_sub(first);
@@ -212,6 +213,24 @@ impl Desk {
     }
 
     /// Waits until a file has this in it.
+    /// How many points of the screen have this colour, as red, green and blue.
+    pub(crate) fn count(&self, color: [u8; 3]) -> usize {
+        let size = self.x.get_geometry(self.root).unwrap().reply().unwrap();
+        let picture = self.x.get_image(
+            ImageFormat::Z_PIXMAP,
+            self.root,
+            0,
+            0,
+            size.width,
+            size.height,
+            u32::MAX,
+        );
+        // The server has 24 bits in 32, the lowest first.
+        let [red, green, blue] = color;
+        let picture = picture.unwrap().reply().unwrap().data;
+        picture.chunks(4).filter(|point| point.starts_with(&[blue, green, red])).count()
+    }
+
     pub(crate) fn wait_for_file(&self, name: &str, text: &str) {
         let mut last = String::new();
         let start = Instant::now();

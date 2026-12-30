@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use foresheet_changes::{changes, lines};
+use foresheet_git::Known;
 use foresheet_instance::Reply;
 use paranoid_ui::{Edit, EditorText, KeepAlive, LineEnds, Proxy, TextCopy, Version};
 use paranoid_ui_document::{
@@ -15,6 +16,7 @@ use paranoid_ui_document::{
     RecoveryNews, SaveError, Saved, Watch, recovery_folder,
 };
 
+use crate::changed::{Changed, Marks};
 use crate::program::Message;
 
 /// The longest file, in bytes: what the toolkit's editor takes. It leaves out what is beyond, so we refuse.
@@ -57,6 +59,10 @@ pub(crate) enum About {
     /// A save would have to write into the file itself.
     InPlace,
     Recovery(Arc<RecoveryNews>),
+    /// What git has of it.
+    Known(Arc<Known>),
+    /// How it differs from that.
+    Marked(Marks),
 }
 
 /// How a save went.
@@ -289,6 +295,8 @@ pub(crate) struct File {
     recovery: Option<Recovery>,
     no_recovery: Option<String>,
     proxy: Proxy<Message>,
+    /// What of it is not in the last commit.
+    pub(crate) changed: Changed,
     watch: Option<Watch>,
     /// Commands that wait until it is closed.
     pub(crate) waiting: Vec<Arc<Reply>>,
@@ -315,6 +323,7 @@ impl File {
             recovery: None,
             no_recovery: None,
             proxy,
+            changed: Changed::default(),
             watch,
             waiting: Vec::new(),
         };
@@ -328,7 +337,27 @@ impl File {
             file.notice = Some(Notice::Recovered);
             file.keep_safe();
         }
+        file.ask_git();
         file
+    }
+
+    /// Asks git what it has of this, now that there may be another commit, or another name.
+    pub(crate) fn ask_git(&mut self) {
+        if let Some(path) = self.path().map(Path::to_owned) {
+            self.changed.ask(self.id, path, &self.proxy);
+        }
+    }
+
+    fn compare_with_git(&mut self) {
+        self.changed.compare(self.id, &self.text, &self.proxy);
+    }
+
+    /// Puts the old text of a change back, as one step to undo.
+    pub(crate) fn put_back(&mut self, number: usize) {
+        if let Some(edit) = self.changed.put_back(&self.text, number) {
+            // One place is always in order.
+            self.text.change(vec![edit], None, None).unwrap_or(());
+        }
     }
 
     pub(crate) fn path(&self) -> Option<&Path> {
@@ -395,8 +424,23 @@ impl File {
 
     /// Takes in what has happened. `keep` keeps the program running while a thread writes.
     pub(crate) fn hear(&mut self, about: About, keep: impl Fn() -> KeepAlive) {
+        let number = self.text.number();
         match about {
+            About::Known(known) => {
+                if self.changed.known(&known) {
+                    self.ask_git();
+                }
+                self.compare_with_git();
+                return;
+            }
+            About::Marked(marks) => {
+                if self.changed.marked(marks) {
+                    self.compare_with_git();
+                }
+                return;
+            }
             About::Edited => {
+                self.compare_with_git();
                 if self.text.undone() == Some(THEIRS) {
                     self.disk = Disk::HasLater;
                     self.notice = Some(Notice::TakesBack);
@@ -429,6 +473,10 @@ impl File {
                     }
                 }
             },
+        }
+        if self.text.number() != number {
+            // Theirs was taken.
+            self.compare_with_git();
         }
     }
 
@@ -584,7 +632,10 @@ impl File {
         self.saving = Saving::No;
         match &done.result {
             Ok(saved) => {
-                self.before = None;
+                if self.before.take().is_some() {
+                    // Under its new name git may know it, or not.
+                    self.ask_git();
+                }
                 self.over = Over::Version(saved.version);
                 self.text.saved(done.version);
                 (self.disk, self.notice) = (Disk::HasIt, None);
@@ -694,6 +745,7 @@ impl File {
 
     /// A button of the notice.
     pub(crate) fn act(&mut self, act: Act, keep: impl Fn() -> KeepAlive) {
+        let number = self.text.number();
         let theirs = match &self.notice {
             Some(Notice::Theirs { theirs, .. }) => Some(Arc::clone(theirs)),
             _ => None,
@@ -731,6 +783,9 @@ impl File {
                 self.notice = None;
                 self.reload();
             }
+        }
+        if self.text.number() != number {
+            self.compare_with_git();
         }
     }
 

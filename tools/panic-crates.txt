@@ -1,5 +1,6 @@
 # The crates that read outside data, and the programs they are in: panic-sites (AD-2).
 foresheet-changes
+foresheet-git
 foresheet-instance
 foresheet bin=foresheet
 # not listed: foresheet-probe which only measures, and is given to nobody

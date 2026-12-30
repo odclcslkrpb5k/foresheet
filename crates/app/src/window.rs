@@ -1,8 +1,8 @@
 //! A window of our own: tabs, and a document in each. Another program's window has none of this, only documents.
 
 use paranoid_ui::{
-    Column, EditorPlace, Id, Key, Modifiers, Program, Size, TabBar, TabId, Ui, UiError, Window,
-    WindowId,
+    Column, EditorPlace, FrameNews, Id, Key, Modifiers, Program, Size, TabBar, TabId, Ui, UiError,
+    Window, WindowId,
 };
 
 use crate::file::File;
@@ -34,6 +34,10 @@ impl Frame {
         let window =
             window.on_close(Message::Around(Around::CloseWindow)).on_closed(Message::WindowClosed);
         let opened = program.open(window, |ui| {
+            ui.on_frame(|news| match news {
+                FrameNews::Sent { .. } => Some(Message::Sent),
+                FrameNews::Read { .. } => Some(Message::Shown),
+            });
             ui.on_key(|pressed, held| {
                 around(pressed, held)
                     .map(Message::Around)

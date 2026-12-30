@@ -10,17 +10,19 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use foresheet_git::Follower;
 use foresheet_instance::{Ask, Claim, Home, Knock, Place, Reply, Target, leave_session, serve};
 use paranoid_ui::{
     App, Button, Dialog, Editor, EditorPlace, Entry, FileAnswer, FileDialog, FileEvent,
-    FileRequest, FrameNews, Id, KeepAlive, Label, Options, Program, Proxy, Row, TabId, UiError,
+    FileRequest, Finding, Id, KeepAlive, Label, Options, Program, Proxy, Row, TabId, UiError,
     Window, WindowId, run,
 };
 use paranoid_ui_document::{Found, recovery_folder};
 
 use crate::Failure;
+use crate::changed::{at, beside};
 use crate::file::{About, Act, File, FileId, Loaded, MOST, Paths};
-use crate::pane::{self, Around, Do, act, go_to};
+use crate::pane::{self, Around, Do, Which, act, go_to};
 use crate::remembered::Remembered;
 use crate::steps::Steps;
 use crate::window::{Frame, Tab};
@@ -59,7 +61,9 @@ pub(crate) enum Message {
     WindowClosed,
     /// A question was answered with nothing to do.
     Nothing,
-    /// The first frame was handed to the X server.
+    /// In one of these folders, git has changed something.
+    Git(Arc<[PathBuf]>),
+    /// A frame was handed to the X server.
     Sent,
     /// The X server has read it.
     Shown,
@@ -113,6 +117,8 @@ struct Foresheet {
     paths: SharedPaths,
     windows: BTreeMap<WindowId, Frame>,
     look: Remembered,
+    /// Hears of commits. Without it they are noticed when a file is opened.
+    follower: Option<Follower>,
     asks: Option<(FileDialog<Message>, AsksFor)>,
     /// Files that have to be given a name, one after the other.
     to_name: VecDeque<FileId>,
@@ -192,16 +198,10 @@ pub(crate) fn alone(targets: Vec<Target>, until_shown: Option<Steps>) -> Result<
         if !failed.is_empty() && wanted.files.is_empty() && wanted.recovered.is_empty() {
             return Ok(foresheet);
         }
-        let window = foresheet.open(program, wanted)?;
+        foresheet.open(program, wanted)?;
         if measures {
             steps.done("window asked for");
             foresheet.until_shown = Some(steps);
-            if let Some(ui) = window.and_then(|window| program.window(window)) {
-                ui.on_frame(|news| match news {
-                    FrameNews::Sent { .. } => Some(Message::Sent),
-                    FrameNews::Read { .. } => Some(Message::Shown),
-                });
-            }
         }
         Ok(foresheet)
     });
@@ -305,7 +305,19 @@ impl App for Foresheet {
                 }
             }
             Message::Nothing => {}
+            Message::Git(folders) => {
+                for file in self.files.values_mut() {
+                    if file.changed.folders().iter().any(|own| folders.contains(&own.path)) {
+                        file.ask_git();
+                    }
+                }
+            }
             Message::Sent => {
+                if let Some(id) = from.and_then(|window| self.seen_in(program, window))
+                    && let Some((tab, _, ui)) = self.at(program, id)
+                {
+                    tab.pane.follow(ui)?;
+                }
                 if let Some(steps) = &mut self.until_shown {
                     steps.done("drawn");
                 }
@@ -336,6 +348,7 @@ type At<'a> = (&'a Tab, Frame, &'a mut paranoid_ui::Ui<Message>);
 
 impl Foresheet {
     fn new(program: &Program<Message>) -> Self {
+        let proxy = program.proxy();
         Self {
             proxy: program.proxy(),
             files: BTreeMap::new(),
@@ -343,6 +356,8 @@ impl Foresheet {
             paths: SharedPaths::default(),
             windows: BTreeMap::new(),
             look: Remembered::load(),
+            follower: Follower::new(move |folders| drop(proxy.send(Message::Git(folders.into()))))
+                .ok(),
             asks: None,
             to_name: VecDeque::new(),
             goes: None,
@@ -384,6 +399,8 @@ impl Foresheet {
         // One that was closed meanwhile has no more to hear.
         let Some(file) = self.files.get_mut(&id) else { return Ok(()) };
         let before = file.path().map(Path::to_owned);
+        let is_known = matches!(about, About::Known(_));
+        let is_marked = matches!(about, About::Marked(_));
         file.hear(about, || program.keep_alive());
         let now = file.path().map(Path::to_owned);
         let is_done = file.closes && !file.is_unsaved();
@@ -393,6 +410,12 @@ impl Foresheet {
         }
         if is_done {
             return self.close(program, id);
+        }
+        if is_known {
+            self.follow_git();
+        }
+        if is_marked {
+            self.show_again(program, id)?;
         }
         self.tell(program, id)
     }
@@ -426,11 +449,32 @@ impl Foresheet {
                 }
             }
             Do::Find(what) => {
+                if what == Finding::Close {
+                    self.act(program, id, Do::HideChange)?;
+                }
                 if let Some((tab, _, ui)) = self.at(program, id) {
                     tab.pane.find(ui, what)?;
                 }
             }
             Do::GoToLine => self.ask_for_line(program, id)?,
+            Do::Change(which) => return self.go_to_change(program, id, which),
+            Do::PutBack => {
+                let shown = self.tab_of(id).and_then(|tab| tab.pane.shown);
+                if let (Some(number), Some(file)) = (shown, self.files.get_mut(&id)) {
+                    file.put_back(number);
+                    self.act(program, id, Do::HideChange)?;
+                    return self.heard(program, id, About::Edited);
+                }
+            }
+            Do::HideChange => {
+                let tab = self.tabs.iter_mut().find(|tab| tab.pane.file == id);
+                if let Some(tab) = tab
+                    && let Some(ui) = program.window(tab.window)
+                {
+                    tab.pane.hide_change(ui)?;
+                    ui.focus(tab.pane.editor)?;
+                }
+            }
             Do::Wrap => {
                 self.look.wraps = !self.look.wraps;
                 self.set_look(program)?;
@@ -492,6 +536,56 @@ impl Foresheet {
             }
         }
         Ok(())
+    }
+
+    /// Hears of commits in the repositories of what is open.
+    fn follow_git(&self) {
+        if let Some(follower) = &self.follower {
+            let mut folders: Vec<_> =
+                self.files.values().flat_map(|file| file.changed.folders()).cloned().collect();
+            folders.sort_unstable();
+            folders.dedup();
+            follower.follow(&folders);
+        }
+    }
+
+    /// The changes are others now. The old text that is shown is that of the change which is there now, or of none.
+    fn show_again(&mut self, program: &mut Program<Message>, id: FileId) -> Result<(), UiError> {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.pane.file == id) else { return Ok(()) };
+        let (Some(file), Some(ui)) = (self.files.get(&id), program.window(tab.window)) else {
+            return Ok(());
+        };
+        tab.pane.tell_old(ui, file)
+    }
+
+    /// Goes to a change, by its number or from where the caret is.
+    fn go_to_change(
+        &mut self,
+        program: &mut Program<Message>,
+        id: FileId,
+        which: Which,
+    ) -> Result<(), UiError> {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.pane.file == id) else { return Ok(()) };
+        let (Some(file), Some(ui)) = (self.files.get(&id), program.window(tab.window)) else {
+            return Ok(());
+        };
+        let changes = file.changed.changes();
+        let line = ui.view(tab.pane.editor)?.line_and_column().0;
+        let number = match which {
+            Which::Number(number) => Some(number),
+            Which::Here => {
+                let here = changes.iter().position(|change| at(change).contains(&line));
+                here.or_else(|| beside(&changes, line, true))
+            }
+            Which::Last => beside(&changes, line, false),
+            Which::Next => beside(&changes, line, true),
+        };
+        let is_wanted = matches!(which, Which::Number(_) | Which::Here);
+        if let Some(number) = number {
+            tab.pane.show_change(ui, file, number, is_wanted)?;
+        }
+        ui.focus(tab.pane.editor)?;
+        self.tell(program, id)
     }
 
     fn open_menu(&self, program: &mut Program<Message>, id: FileId) -> Result<(), UiError> {

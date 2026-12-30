@@ -183,6 +183,17 @@ beside the scrollbar (owner). The shapes differ, so colour is not the only sign.
 - the old text opens in the document, below the line, with the words that changed; it can be copied, or put back as one step to undo;
 - keys for the next and the previous change.
 
+**Built** (2026-12-30), but for these:
+
+- The marks are in strips of our own at both sides of the text, until the editor has them (section 10, 8). Where lines are wrapped they are near their lines and not exact.
+- The old text is shown below the document and not in it (section 10, 9), without the words that changed.
+- That only the line ends or the encoding differ is not said.
+- If the system has no `inotify` left, commits are noticed only when a file is opened: the toolkit does not tell when a window gets the keyboard.
+- `reftable/` is followed, and not tested.
+
+A comparison belongs to the text and the commit that it was made of. The old text is put back only into that very text, or lines typed meanwhile could be replaced (test).
+Measured under Xvfb with a file of 20,000 lines, in git and not: 43.6 and 43.5 ms to open, 25.6 and 25.6 for a key.
+
 ### What is shown for which file
 
 | File | Markers |
@@ -233,7 +244,7 @@ The gate has a repository with a trap for each of these, one for each way git ca
 ### Commits made elsewhere
 
 Folders are watched, since git replaces files: `HEAD`, its log, the branch's own reference, the packed ones, `reftable/`, and the attributes. With logs
-switched off only the branch's reference changes; with `reftable` only that folder does (tried). Looked at again when the window gets the keyboard.
+switched off only the branch's reference changes; with `reftable` only that folder does (tried).
 Worktrees and submodules are tests.
 
 ## 7. Many carets, as in Sublime Text
@@ -348,7 +359,7 @@ Each from M1 on ends with a program that can be used.
 |---|---|---|
 | M0, done but for the keys | Repository and gate. Sublime, Mousepad and our keys tried on the owner's desktop. Section 10 agreed. A program that opens one file, for goal 2 | the targets are replaced by measured ones |
 | M1 | **Replaces Mousepad:** sections 4, 5 and 9, with `changes` and `instance` | goals 1 and 2, goal 3 for one caret up to 64 MB; and the owner has used it for a week and does not go back |
-| M2 | Git markers | goal 4, and every line of the table in section 6 has a test |
+| M2, usable, see "Built" in section 6 | Git markers | goal 4, and every line of the table in section 6 has a test |
 | M3 | Many carets | goal 3 for many carets, and every rule in section 7 has a test |
 | M4 | Colours | goals 2 and 3 still met |
 | M5 | Large files | goals 3 and 5; 1 GB opened, edited and saved exactly |

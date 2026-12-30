@@ -3,12 +3,14 @@
 //! `foresheet FILE` only asks the program that has the windows to show it, and starts one if there is none (section 4 of the plan). Without
 //! a place where they could meet, it is that program itself.
 
+mod changed;
 mod command;
 mod file;
 mod pane;
 mod program;
 mod remembered;
 mod steps;
+mod strip;
 mod window;
 
 use std::env;
