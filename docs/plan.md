@@ -336,7 +336,17 @@ language: tabs for plain text, makefiles and Go, two spaces for YAML, JSON, shel
 language, 1,189 of 1,189 Rust files that show it among them. The user can say otherwise for a file. A tab is shown four letters wide, or as the user says for all. Not there:
 turning a file's tabs into spaces, and `.editorconfig`.
 
-Until M5, a file over 64 MB is refused, plainly. The widget alone would leave out the rest with a beep, and a save would then cut the file.
+**Large files** (2026-12-31) may have 2 GiB. What the editor does not take is refused before it is read, plainly, as a save would cut the file.
+
+- **A window is there at once** and says what is being read, from 8 MB on; so does what was not saved the last time. Who closes that window wants the file no more.
+- **Memory is asked for first.** To save a file takes five times its size and 110 bytes for each line, measured at 980 MB: 6.4 to 7.1 GB. If that is more than the system has free, the file is refused, as the system would end the program with all that is open in
+  it (Engineer). It goes down once the toolkit saves from pieces (its list, 22).
+- **Without colours over 4 MB and without marks over 5,** and the table of colours is not kept for them: it was made anew for each line at each key.
+- **A recovery copy is still all of the text,** each time that typing pauses for 2 s: with 1 GB that is 1 GB written (its list, 23).
+- **Letters typed into the bar for finding** take 0.12 to 0.18 s each at 98 MB, if there is little to be found (its list, 14).
+
+Measured by `foresheet-probe` under Xvfb and xfwm4 (cloud machine, 2.3 GHz, 4 cores, files in the cache, load not noted). 98 MB in 2 million lines, 7 times: a window after 17.8 ms, the text after 559 ms at the median and 610 at p95. A key, 40 times: 25.2 and
+26.6 ms, in 100 MB of one line 25.2 and 26.7; in a small file it is 25 and 26, so all of that is the compositor's. 980 MB in 20 million lines, once: open after 7.9 s, a letter in the middle, saved in 4.6 s, and the file was right to the byte.
 
 ## 10. Asked of paranoid-ui
 
@@ -386,7 +396,7 @@ Each from M1 on ends with a program that can be used.
 | M2, usable, see "Built" in section 6 | Git markers | goal 4, and every line of the table in section 6 has a test |
 | M3, usable, see "Built" in section 7 | Many carets | goal 3 for many carets, and every rule in section 7 has a test |
 | M4, done but for the time to open with colours | Colours | goals 2 and 3 still met |
-| M5 | Large files | goals 3 and 5; 1 GB opened, edited and saved exactly |
+| M5, usable, see "Large files" in section 9 | Large files | goals 3 and 5; 1 GB opened, edited and saved exactly |
 
 ## 13. Risks
 

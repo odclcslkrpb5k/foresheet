@@ -6,6 +6,7 @@ use std::fs;
 use std::num::NonZeroUsize;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -25,6 +26,7 @@ use crate::changed::{at, beside};
 use crate::dropped;
 use crate::file::{About, Act, File, FileId, Loaded, MOST, Paths};
 use crate::look::{read_color, theme, write_color};
+use crate::memory::in_words;
 use crate::pane::{self, Around, Do, Look, Which, act, go_to};
 use crate::remembered::{Remembered, SIZES};
 use crate::steps::Steps;
@@ -37,6 +39,8 @@ const FIRST: Duration = Duration::from_secs(10);
 pub(crate) enum Message {
     /// A command asks whether this thread is alive.
     Knock(Knock),
+    /// A large file is being read, which takes a while.
+    Reads(Arc<Reading>),
     /// What a command wants, read. Taken out by whoever handles it.
     Open(Arc<Mutex<Option<Wanted>>>),
     /// No command came.
@@ -97,11 +101,28 @@ pub(crate) struct Wanted {
     /// Why others are not among them, a line for each.
     failed: Vec<String>,
     new_window: bool,
+    /// The user has closed the window that waited for them.
+    is_given_up: bool,
     /// Where the user wants them, or the window that was used last.
     window: Option<WindowId>,
+    /// The number of the `Reading` that was told.
+    reading: Option<u64>,
     /// Who asks, if that is a command.
     command: Option<Command>,
 }
+
+/// What is wanted and still read. The user sees a window meanwhile.
+pub(crate) struct Reading {
+    /// By which `Wanted` is known to be the same.
+    number: u64,
+    what: String,
+    new_window: bool,
+    window: Option<WindowId>,
+    token: Option<String>,
+}
+
+/// A file from this size on is said to be read, in bytes. What is smaller is there in a tenth of a second.
+const LARGE: u64 = 8 << 20;
 
 struct Command {
     reply: Arc<Reply>,
@@ -133,6 +154,8 @@ struct Foresheet {
     look: Remembered,
     /// Hears of commits. Without it they are noticed when a file is opened.
     follower: Option<Follower>,
+    /// Windows that wait for a large file, by the number of the `Reading`.
+    reading: BTreeMap<u64, WindowId>,
     asks: Option<(FileDialog<Message>, AsksFor)>,
     /// Files that have to be given a name, one after the other.
     to_name: VecDeque<FileId>,
@@ -177,16 +200,15 @@ fn hear(program: &Program<Message>, claim: Claim, paths: &SharedPaths) -> std::i
                 // One that reads has failed. What is left is offered the next time.
                 Err(poisoned) => poisoned.into_inner(),
             };
-            let recovered =
-                if std::mem::take(&mut *is_first) { recover(&opens) } else { Vec::new() };
             let token = String::from_utf8(ask.token).ok().filter(|token| !token.is_empty());
             let command = Command { reply: Arc::new(reply), token };
-            let wanted = Wanted {
-                recovered,
-                new_window: ask.new_window,
-                command: Some(command),
-                ..Wanted::default()
-            };
+            let mut wanted =
+                Wanted { new_window: ask.new_window, command: Some(command), ..Wanted::default() };
+            if std::mem::take(&mut *is_first) {
+                let size = recovery_folder("foresheet").map_or(0, |folder| size_of_all(&folder));
+                tell_large(&mut wanted, "what was not saved", size, &opens);
+                wanted.recovered = recover(&opens);
+            }
             let wanted = read(wanted, ask.targets, true, &paths, &opens);
             drop(opens.send(Message::Open(Arc::new(Mutex::new(Some(wanted))))));
         },
@@ -249,9 +271,17 @@ fn read(
     open.extend(wanted.recovered.iter().filter_map(path));
     for target in targets {
         let known = open.iter().find(|(_, path)| is_same(path, &target.path));
-        let what = match known {
-            Some((id, _)) => What::IsOpen(*id),
-            None => match Loaded::read(&target.path, makes, proxy) {
+        let what = if let Some((id, _)) = known {
+            What::IsOpen(*id)
+        } else {
+            let size = fs::metadata(&target.path).ok().filter(fs::Metadata::is_file);
+            let size = size.map_or(0, |found| found.len());
+            // One that is too long is refused at once.
+            if usize::try_from(size).is_ok_and(|size| size <= MOST) {
+                let name = target.path.file_name().unwrap_or_default().to_string_lossy();
+                tell_large(&mut wanted, &name, size, proxy);
+            }
+            match Loaded::read(&target.path, makes, proxy) {
                 Ok(loaded) => {
                     open.push((loaded.id, target.path));
                     What::Read(Box::new(loaded))
@@ -260,11 +290,36 @@ fn read(
                     wanted.failed.push(format!("{}: {why}", target.path.display()));
                     continue;
                 }
-            },
+            }
         };
         wanted.files.push((what, target.place));
     }
     wanted
+}
+
+/// The bytes of all files in a folder.
+fn size_of_all(folder: &Path) -> u64 {
+    let files = fs::read_dir(folder).into_iter().flatten().flatten();
+    files.filter_map(|file| Some(file.metadata().ok()?.len())).fold(0, u64::saturating_add)
+}
+
+/// Has it said in a window that something large is being read.
+fn tell_large(wanted: &mut Wanted, name: &str, size: u64, proxy: &Proxy<Message>) {
+    /// The number of the next.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    if size < LARGE {
+        return;
+    }
+    let number = *wanted.reading.get_or_insert_with(|| NEXT.fetch_add(1, Ordering::Relaxed));
+    let size = in_words(usize::try_from(size).unwrap_or(usize::MAX));
+    let reading = Reading {
+        number,
+        what: format!("Reading {name}, {size}\u{2026}"),
+        new_window: wanted.new_window,
+        window: wanted.window,
+        token: wanted.command.as_ref().and_then(|command| command.token.clone()),
+    };
+    drop(proxy.send(Message::Reads(Arc::new(reading))));
 }
 
 /// Whether two names are one file now. They may not have been when the first was opened: whoever saves puts a new file in its place.
@@ -284,6 +339,7 @@ impl App for Foresheet {
     ) -> Result<(), UiError> {
         match message {
             Message::Knock(knock) => knock.answer(),
+            Message::Reads(reading) => self.reads(program, &reading)?,
             Message::Open(wanted) => {
                 if let Some(wanted) = wanted.lock().ok().and_then(|mut wanted| wanted.take()) {
                     self.open_for(program, wanted)?;
@@ -399,6 +455,7 @@ impl Foresheet {
             look: Remembered::load(),
             follower: Follower::new(move |folders| drop(proxy.send(Message::Git(folders.into()))))
                 .ok(),
+            reading: BTreeMap::new(),
             asks: None,
             to_name: VecDeque::new(),
             goes: None,
@@ -622,6 +679,11 @@ impl Foresheet {
                 }
             }
             Around::CloseWindow => {
+                if !self.has_tabs(window) {
+                    // It waits for a file, and the user does not.
+                    program.close(window);
+                    return Ok(());
+                }
                 let files = self.tabs.iter().filter(|tab| tab.window == window);
                 self.ask_to_close(program, Some(window), files.map(|tab| tab.pane.file).collect())?;
             }
@@ -1008,14 +1070,66 @@ impl Foresheet {
         self.tell(program, id)
     }
 
+    fn has_tabs(&self, window: WindowId) -> bool {
+        self.tabs.iter().any(|tab| tab.window == window)
+    }
+
+    /// Shows that a large file is being read, in the window that it will be in.
+    fn reads(&mut self, program: &mut Program<Message>, what: &Reading) -> Result<(), UiError> {
+        let known = self.reading.get(&what.number).copied();
+        let window = if let Some(window) = known {
+            window
+        } else {
+            program.asked_by(what.token.as_deref());
+            let own = what.window.filter(|window| self.windows.contains_key(window));
+            let own = own.or_else(|| self.last_used(program)).filter(|_| !what.new_window);
+            let window = if let Some(window) = own {
+                window
+            } else {
+                let (window, frame) = Frame::open(program, &self.look)?;
+                self.windows.insert(window, frame);
+                window
+            };
+            self.reading.insert(what.number, window);
+            program.raise(window);
+            window
+        };
+        // The user may have closed it.
+        if let (Some(frame), Some(ui)) = (self.windows.get(&window), program.window(window)) {
+            frame.reads(ui, Some(&what.what))?;
+        }
+        Ok(())
+    }
+
+    /// It has been read. What was wanted goes to the window that waited, and if the user has closed that, nowhere.
+    fn has_read(
+        &mut self,
+        program: &mut Program<Message>,
+        wanted: &mut Wanted,
+    ) -> Result<Option<WindowId>, UiError> {
+        let Some(window) = wanted.reading.and_then(|number| self.reading.remove(&number)) else {
+            return Ok(None);
+        };
+        if let (Some(frame), Some(ui)) = (self.windows.get(&window), program.window(window)) {
+            frame.reads(ui, None)?;
+            (wanted.window, wanted.new_window) = (Some(window), false);
+        } else {
+            wanted.files.clear();
+            wanted.is_given_up = true;
+        }
+        Ok(Some(window))
+    }
+
     fn open_for(
         &mut self,
         program: &mut Program<Message>,
         mut wanted: Wanted,
     ) -> Result<(), UiError> {
+        let own = self.has_read(program, &mut wanted)?;
         let failed = std::mem::take(&mut wanted.failed).join("\n");
-        let is_nothing =
-            wanted.files.is_empty() && wanted.recovered.is_empty() && !failed.is_empty();
+        let is_nothing = wanted.files.is_empty()
+            && wanted.recovered.is_empty()
+            && (!failed.is_empty() || wanted.is_given_up);
         let command = wanted.command.as_ref();
         let reply = command.map(|command| Arc::clone(&command.reply));
         if let Some(command) = command {
@@ -1024,6 +1138,10 @@ impl Foresheet {
         }
         if !is_nothing {
             self.open(program, wanted)?;
+        }
+        if let Some(window) = own.filter(|window| !self.has_tabs(*window)) {
+            // Nothing came of it.
+            program.close(window);
         }
         let Some(reply) = reply else {
             if !failed.is_empty() {

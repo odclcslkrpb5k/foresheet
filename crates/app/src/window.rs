@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use paranoid_ui::{
-    Accept, Column, EditorPlace, FrameNews, Id, Key, Modifiers, Program, Size, TabBar, TabId, Ui,
-    UiError, Window, WindowId,
+    Accept, Column, EditorPlace, FrameNews, Id, Key, Label, Modifiers, Program, Size, TabBar,
+    TabId, Ui, UiError, Window, WindowId,
 };
 
 use crate::dropped;
@@ -21,6 +21,8 @@ const SIZE: Size = Size::new(900, 650);
 #[derive(Clone, Copy)]
 pub(crate) struct Frame {
     pub(crate) bar: Id<TabBar<Message>>,
+    /// Says which large file is being read.
+    reads: Id<Label>,
     pages: Id<Column>,
 }
 
@@ -63,8 +65,10 @@ impl Frame {
                 .on_leave(Message::TabOut)
                 .on_arrive(Message::TabCame);
             let bar = ui.add(ui.root(), bar)?;
+            let reads = ui.add(ui.root(), Label::new(""))?;
+            ui.set_visible(reads, false)?;
             let pages = ui.add_expanding(ui.root(), Column::new())?;
-            Ok(Self { bar, pages })
+            Ok(Self { bar, reads, pages })
         })?;
         // Only a window that follows a closed one does not open.
         opened.ok_or(UiError::Gone)
@@ -84,6 +88,12 @@ impl Frame {
         ui.set_tab_page(self.bar, id, room)?;
         let pane = Pane::new(ui, room, file, look, at.1)?;
         Ok(Tab { window, id, page: room, pane })
+    }
+
+    /// Says that something is being read, or no longer.
+    pub(crate) fn reads(&self, ui: &mut Ui<Message>, what: Option<&str>) -> Result<(), UiError> {
+        ui.set_text(self.reads, what.unwrap_or_default())?;
+        ui.set_visible(self.reads, what.is_some())
     }
 
     pub(crate) fn remove(&self, ui: &mut Ui<Message>, tab: &Tab) -> Result<(), UiError> {

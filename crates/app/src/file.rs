@@ -1,6 +1,7 @@
 //! An open file: its text, what the disk has of it, and what would be lost. In no window, so that none can take it along.
 
 use std::ffi::OsStr;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -22,10 +23,11 @@ use paranoid_ui_document::{
 use crate::changed::{Changed, Marks};
 use crate::colors::{self, Colors, Language};
 use crate::indent;
+use crate::memory;
 use crate::program::Message;
 
-/// The longest file, in bytes: what the toolkit's editor takes. It leaves out what is beyond, so we refuse.
-pub(crate) const MOST: usize = 64 << 20;
+/// The longest file, in bytes. The editor leaves out what is beyond, so we refuse. Below that it depends on how much memory there is: `memory.rs`.
+pub(crate) const MOST: usize = 2 << 30;
 
 /// The mark of a step that brought in what another program wrote.
 const THEIRS: u64 = 1;
@@ -182,6 +184,26 @@ impl Notice {
     }
 }
 
+/// Why a file is not opened.
+#[derive(Debug)]
+pub(crate) enum NotOpened {
+    Read(ReadError),
+    Memory(String),
+}
+
+impl fmt::Display for NotOpened {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            // In bytes nobody reads it.
+            Self::Read(ReadError::TooLong { most }) => {
+                write!(f, "the file has more than {}", memory::in_words(*most))
+            }
+            Self::Read(why) => why.fmt(f),
+            Self::Memory(why) => f.write_str(why),
+        }
+    }
+}
+
 /// A file as a thread has read it, to become a [`File`].
 pub(crate) struct Loaded {
     pub(crate) id: FileId,
@@ -204,14 +226,29 @@ impl Loaded {
         path: &Path,
         makes: bool,
         proxy: &Proxy<Message>,
-    ) -> Result<Self, ReadError> {
+    ) -> Result<Self, NotOpened> {
+        let refuse = |bytes: usize, lines: usize, free: Option<usize>| {
+            memory::refuse(bytes, lines, free).map_or(Ok(()), |why| Err(NotOpened::Memory(why)))
+        };
+        let free = memory::free();
+        // By its size alone, before it is read, and then by its lines, which take more than their text.
+        let size = path.metadata().map_or(0, |found| found.len());
+        let size = usize::try_from(size).unwrap_or(usize::MAX);
+        if size > MOST {
+            return Err(NotOpened::Read(ReadError::TooLong { most: MOST }));
+        }
+        refuse(size, 0, free)?;
         let (document, text) = match Document::open(path, MOST) {
-            Ok((document, text)) => (document, Some(text)),
+            Ok((document, text)) => {
+                let ends = text.text.bytes().filter(|&byte| byte == b'\n').count();
+                refuse(text.text.len(), ends, free)?;
+                (document, Some(text))
+            }
             // In a folder that is there. Otherwise it is a mistake, which is better told now than when it is saved.
             Err(ReadError::Missing) if makes && path.parent().is_some_and(Path::is_dir) => {
                 (Document::at(path, MOST), None)
             }
-            Err(why) => return Err(why),
+            Err(why) => return Err(NotOpened::Read(why)),
         };
         Ok(Self::new(FileId::new(), Some(document), text.as_ref(), proxy))
     }

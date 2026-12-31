@@ -355,3 +355,42 @@ fn all_that_are_the_same_are_selected_by_one_key() {
     desk.ctrl('s');
     desk.wait_for_file("a.txt", "x abc x\nx\n");
 }
+
+/// So many lines that the file has more than the editor took once, 64 MB.
+const MANY: usize = 1_600_000;
+
+#[test]
+fn a_large_file_is_edited_and_saved_to_the_byte() {
+    let line = "0123456789 the quick brown fox jumps over the dog\r\n";
+    let desk = Desk::new("large");
+    fs::write(desk.path("a.txt"), line.repeat(MANY)).unwrap();
+    let mut command = desk.command(&["a.txt:800001"]).spawn().unwrap();
+    let window = desk.wait_for(&["/a.txt"]).remove(0);
+    assert!(command.wait().unwrap().success());
+    desk.focus(window.window);
+    desk.types("x");
+    wait_until_unsaved(&desk, &window, true);
+    desk.ctrl('s');
+    wait_until_unsaved(&desk, &window, false);
+    let now = fs::read(desk.path("a.txt")).unwrap();
+    let half = line.len().saturating_mul(800_000);
+    let (before, after) = now.split_at(half);
+    let rest = after.strip_prefix(b"x").expect("the letter in the middle");
+    assert_eq!((before.len(), rest.len()), (half, half));
+    assert!(now.len() > 64 << 20);
+    for part in [before, rest] {
+        assert!(part.chunks(line.len()).all(|own| own == line.as_bytes()));
+    }
+}
+
+#[test]
+fn who_closes_the_window_that_waits_wants_the_file_no_more() {
+    let desk = Desk::new("given-up");
+    fs::write(desk.path("a.txt"), "a line of it\n".repeat(8_000_000)).unwrap();
+    let command = desk.command(&["--wait", "a.txt"]).spawn().unwrap();
+    let window = desk.wait_for(&["Foresheet"]).remove(0);
+    desk.close(window.window);
+    let output = command.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(desk.windows(), []);
+}

@@ -13,7 +13,7 @@ In priority order, it aims for:
 5. **Large files** that stay usable.
 
 **Status: usable, and young.** Tabs that move between windows, find and replace, what other programs write, and what was not saved is there again after a crash. Marks beside the text show what has changed
-since git's last commit, and code has colours in 170 languages. Many carets work as in Sublime Text. Still to come: files over 64 MB.
+since git's last commit, and code has colours in 170 languages. Many carets work as in Sublime Text. Files can have up to 2 GB, if there is memory to save them.
 [The plan](docs/plan.md) has the design, the milestones, and what is open.
 
 It follows the [Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typescript) and is built on

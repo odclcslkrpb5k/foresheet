@@ -11,6 +11,7 @@ mod dropped;
 mod file;
 mod indent;
 mod look;
+mod memory;
 mod pane;
 mod program;
 mod remembered;

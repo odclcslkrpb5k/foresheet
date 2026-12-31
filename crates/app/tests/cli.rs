@@ -119,14 +119,10 @@ fn what_cannot_be_read_ends_the_program_with_the_reason() {
 fn a_file_too_long_for_the_editor_is_refused_and_not_cut() {
     let (home, screen) = (Folder::new("long"), Screen::new());
     let path = home.file("long", b"");
-    std::fs::File::options().write(true).open(&path).unwrap().set_len((64 << 20) + 1).unwrap();
+    std::fs::File::options().write(true).open(&path).unwrap().set_len((2 << 30) + 1).unwrap();
     let output = foresheet(&home, &screen.name, &[path.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(1));
-    assert!(
-        said(&output).ends_with("the file has more than 67108864 bytes\n"),
-        "{}",
-        said(&output)
-    );
+    assert!(said(&output).ends_with("the file has more than 2.1 GB\n"), "{}", said(&output));
 }
 
 #[test]

@@ -35,7 +35,6 @@ plant_existing_name_loses() { sed -i 's/split(word.as_bytes()).filter(|_| !is_th
 plant_sign_is_a_number() { sed -i 's/number.iter().all(u8::is_ascii_digit)/number.iter().all(|c| c.is_ascii_digit() || *c == b'\''+'\'')/' "$target"; }
 plant_column_behind_return() { sed -i "s/line.strip_suffix('.r')/line.strip_suffix('x')/" "$target"; }
 plant_endless_loop() { sed -i 's/^    let is_name = /    while std::hint::black_box(true) {\n        std::hint::spin_loop();\n    }\n&/' "$target"; }
-plant_too_long_is_cut() { sed -i 's/^pub(crate) const MOST: usize = 64 << 20;/pub(crate) const MOST: usize = 65 << 20;/' crates/app/src/file.rs; }
 plant_never_shown() { sed -i 's/if let Some(mut steps) = self.until_shown.take() {/if let Some(mut steps) = self.until_shown.take().filter(|_| false) {/' "$program"; }
 plant_wrong_status() { sed -i 's/ExitCode::FAILURE/ExitCode::from(3)/' "$main"; }
 plant_lost_test() { sed -i '/^fn a_place_is_a_byte_of_the_text/,/^}/d' crates/instance/tests/target.rs; sed -i 'N;/^#\[test\]\n$/d;P;D' crates/instance/tests/target.rs; }
@@ -92,3 +91,7 @@ plant_old_text_buttons_mixed() { sed -i 's/("Put Back", Do::PutBack)/("Put Back"
 plant_old_text_lost_by_typing() { sed -i 's/file.changed.old(change) == shown.old/file.changed.now(change) == shown.old/' crates/app/src/pane.rs; }
 plant_old_text_unreadable() { sed -i 's/contrast(behind(\*shade), text) >= FOR_LETTERS/contrast(behind(*shade), text) >= 1.0/' crates/app/src/look.rs; }
 plant_old_text_too_long() { sed -i 's/take(MOST_LINES)/take(MOST_LINES.saturating_mul(9))/' crates/app/src/pane.rs; }
+plant_large_file_without_window() { sed -i 's/^const LARGE: u64 = 8 << 20;/const LARGE: u64 = 8 << 40;/' "$program"; }
+plant_closed_window_ignored() { sed -i '/^            wanted.files.clear();/d; s/wanted.is_given_up = true;/wanted.is_given_up = wanted.files.is_empty();/' "$program"; }
+plant_memory_not_asked() { sed -i 's/bytes > SMALL \&\& need > \*free/bytes > SMALL \&\& bytes > *free/' crates/app/src/memory.rs; }
+plant_too_long_is_cut() { sed -i 's/^pub(crate) const MOST: usize = 2 << 30;/pub(crate) const MOST: usize = 3 << 30;/' crates/app/src/file.rs; }

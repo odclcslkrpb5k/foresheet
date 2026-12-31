@@ -164,6 +164,7 @@ impl Moves {
 
 struct Table {
     of: TextCopy,
+    /// None at all where there are no colours.
     lines: Vec<Line>,
 }
 
@@ -280,8 +281,7 @@ pub(crate) struct Colors {
 
 impl Colors {
     pub(crate) fn new(id: FileId, text: &EditorText, proxy: Proxy<Message>) -> Self {
-        let of = text.copy();
-        let lines = vec![Line::default(); of.lines()];
+        let (of, lines) = (text.copy(), Vec::new());
         Self {
             id,
             text: text.clone(),
@@ -321,15 +321,16 @@ impl Colors {
         (*self.work.borrow_mut(), _) = (None, self.is.take());
         self.stopped.set(None);
         let of = self.text.copy();
+        let has_colors = language != Language::Plain && of.len() <= LONGEST;
         {
             let mut table = self.table.borrow_mut();
-            table.lines = vec![Line::default(); of.lines()];
+            table.lines = if has_colors { vec![Line::default(); of.lines()] } else { Vec::new() };
             table.of = of.clone();
         }
         if language == Language::Plain {
             return;
         }
-        if of.len() > LONGEST {
+        if !has_colors {
             self.stopped.set(Some("too large for colours"));
             return;
         }
@@ -379,6 +380,11 @@ impl Colors {
             return;
         }
         let new = self.text.copy();
+        if table.lines.is_empty() {
+            // A text without colours, and perhaps one of millions of lines.
+            table.of = new;
+            return;
+        }
         let moves = moves(&self.text, &table.of, &new);
         table.follow(&moves, new.clone());
         self.order(Work::Changed(new, moves.lines));

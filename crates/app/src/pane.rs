@@ -2,6 +2,7 @@
 //! that belongs to the window around it, so that it can be shown in another program's window and be the same there (docs/plan.md, section 9).
 
 use std::cell::{Cell, RefCell};
+use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -807,7 +808,11 @@ pub(crate) fn go_to(
     editor: Id<Editor<Message>>,
     place: Place,
 ) -> Result<(), UiError> {
-    let byte = place.byte_in(&ui.view(editor)?.text());
+    let text = ui.view(editor)?.shared().copy();
+    // Of the last line, if there are fewer.
+    let line = text.line(place.line.get().saturating_sub(1));
+    let within = Place { line: NonZeroUsize::MIN, ..place };
+    let byte = line.start.saturating_add(within.byte_in(&text.part(line)));
     ui.update_view(editor, |editor| editor.select(byte..byte))
 }
 
