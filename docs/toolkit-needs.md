@@ -6,7 +6,7 @@ sentences in bold are fixed.
 
 Read at 2c10f01; `editor.rs` and what is below it are as at 384599f, where the measurements were made (2.1 GHz Xeon, shared, no display).
 
-**All but 13 to 15 are done** (paranoid-ui f377141 to 0ee1371, 2026-12-30 and 31), as we had wished them. Foresheet uses them, but for the block (9), which is next.
+**All but 13 to 15 are done** (paranoid-ui f377141 to 0ee1371, 2026-12-30 and 31), as we had wished them. Foresheet uses them all.
 
 ## Asked first, as the rest depends on the answer
 

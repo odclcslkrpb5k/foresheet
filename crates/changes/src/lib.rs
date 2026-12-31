@@ -10,10 +10,12 @@ mod histogram;
 mod lines;
 mod myers;
 mod slide;
+mod words;
 
 use std::ops::Range;
 
 pub use lines::lines;
+pub use words::words_gone;
 
 /// Some lines in the place of others. Lines are counted from 0; one of the two ranges may be empty, and then says between which lines.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -65,6 +65,10 @@ pub(crate) fn theme(background: Option<Color>) -> Theme {
     if contrast(own.selected, view) < 1.5 {
         (own.selected, own.text_on_selected) = (text, view);
     }
+    // The toolkit has so much of this behind a text that is shown between two lines.
+    let behind = |trough: Color| trough.over(view, 0x60);
+    let mut shades = (0..=u8::MAX).step_by(15).map(|alpha| view.over(CLASSIC.trough, alpha));
+    own.trough = shades.find(|shade| contrast(behind(*shade), text) >= FOR_LETTERS).unwrap_or(view);
     own
 }
 
@@ -144,6 +148,14 @@ impl Inks {
     }
 }
 
+/// What is behind the words of an old text that are others now. As much red as leaves them to be read.
+pub(crate) fn gone(theme: &Theme) -> Color {
+    let red = if is_dark(theme.view) { DARK.deleted } else { LIGHT.deleted };
+    let mut shades = (0x18..=0x70).rev().step_by(8).map(|alpha| red.over(theme.view, alpha));
+    let is_readable = |color: &Color| contrast(theme.text_on_view, *color) >= FOR_LETTERS;
+    shades.find(is_readable).unwrap_or(theme.view)
+}
+
 /// The mark of a change: a bar for lines that are new, a hollow one for others in the place of old ones, a wedge where some are gone.
 pub(crate) fn mark(change: &Change, theme: &Theme) -> LineMark {
     // The theme's blue, red and green, which are far enough apart for a chart.
@@ -201,6 +213,10 @@ mod tests {
             let inks = Inks::on(&theme);
             // WCAG's numbers, and not our constants: those could be wrong.
             assert!(contrast(theme.text_on_view, theme.view) >= 4.5, "{ground:?}");
+            assert!(contrast(gone(&theme), theme.text_on_view) >= 4.5);
+            // The toolkit's own shade behind such a text.
+            let block = theme.trough.over(theme.view, 0x60);
+            assert!(contrast(block, theme.text_on_view) >= 4.5, "{ground:?}");
             for class in [
                 Class::Comment,
                 Class::Keyword,

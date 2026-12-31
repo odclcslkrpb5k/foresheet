@@ -175,6 +175,12 @@ impl Changed {
         lines(&found.base).get(change.old.clone()).unwrap_or_default().concat()
     }
 
+    /// What stands in its place in the text that was compared.
+    pub(crate) fn now(&self, change: &Change) -> String {
+        let Some(Ok(found)) = &self.marks else { return String::new() };
+        found.of.part(lines_of(&found.of, &change.new))
+    }
+
     /// What puts the old text of a change back. Nothing if something was typed since the texts were compared: the lines may be others now.
     pub(crate) fn put_back(&self, text: &EditorText, number: usize) -> Option<Edit> {
         let Some(Ok(found)) = &self.marks else { return None };
@@ -200,12 +206,17 @@ fn marks(base: Arc<str>, copy: &TextCopy) -> Marks {
     Ok(Found { changes, base, of: copy.clone() })
 }
 
-fn put_back(copy: &TextCopy, change: &Change, old: String) -> Edit {
-    let line = |number: usize| {
+/// The bytes of some lines, with their ends.
+fn lines_of(copy: &TextCopy, lines: &Range<usize>) -> Range<usize> {
+    let start = |number: usize| {
         // After the last line there is no other.
         if number < copy.lines() { copy.line(number).start } else { copy.len() }
     };
-    let bytes = line(change.new.start)..line(change.new.end);
+    start(lines.start)..start(lines.end)
+}
+
+fn put_back(copy: &TextCopy, change: &Change, old: String) -> Edit {
+    let bytes = lines_of(copy, &change.new);
     // Behind a last line without an end, what comes has to begin a new one.
     let is_joined = bytes.start == copy.len()
         && bytes.start > 0
@@ -229,22 +240,6 @@ pub(crate) fn beside(changes: &[Change], line: usize, is_forward: bool) -> Optio
 /// The lines at which a change is seen: where some are gone, that which came after them.
 pub(crate) fn at(change: &Change) -> Range<usize> {
     change.new.start..change.new.end.max(change.new.start.saturating_add(1))
-}
-
-/// In words, for people.
-pub(crate) fn describe(change: &Change) -> String {
-    let some = |lines: &Range<usize>| match lines.len() {
-        1 => "1 line".to_owned(),
-        many => format!("{many} lines"),
-    };
-    let first = change.new.start.saturating_add(1);
-    if change.old.is_empty() {
-        format!("{} added at line {first}", some(&change.new))
-    } else if change.new.is_empty() {
-        format!("{} removed before line {first}", some(&change.old))
-    } else {
-        format!("{} changed at line {first}", some(&change.new))
-    }
 }
 
 #[cfg(test)]

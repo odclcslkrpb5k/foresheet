@@ -127,3 +127,36 @@ fn a_long_text_with_many_changes_takes_few_steps() {
     // 1,971 when this was written. Always the first of equal runs would be ten times that and more.
     assert!(asked < 4000, "{asked}");
 }
+
+#[test]
+fn the_words_that_are_others_are_told() {
+    let gone = |old: &str, new: &str| -> Vec<String> {
+        let gone = foresheet_changes::words_gone(old, new, &mut || true).unwrap();
+        gone.into_iter().map(|part| old.get(part).unwrap().to_owned()).collect()
+    };
+    assert_eq!(gone("let one = two(three);\n", "let one = four(three);\n"), ["two"]);
+    assert_eq!(gone("a big red dog runs\n", "a dog runs\n"), ["big red "]);
+    assert_eq!(gone("same(x, y)\n", "same(x, y, z)\n"), Vec::<String>::new(), "only something new");
+    assert_eq!(gone("one two\nthree four\n", "one 2\nthree 4\n"), ["two", "four"]);
+    // Nothing is left but a sign or two.
+    assert_eq!(gone("alpha(beta);\n", "gamma(delta);\n"), Vec::<String>::new());
+    assert_eq!(gone("\u{e9}t\u{e9} vert clair\n", "\u{e9}t\u{e9} bleu clair\n"), ["vert"]);
+}
+
+proptest! {
+    /// What is told are parts of the text, in order, and without them nothing is left that the new one lacks.
+    #[test]
+    fn what_is_not_marked_is_in_the_new_text(old in "[ab(\u{e9} \n]{0,60}", new in "[ab(\u{e9} \n]{0,60}") {
+        let gone = foresheet_changes::words_gone(&old, &new, &mut || true).unwrap();
+        prop_assert!(gone.iter().all(|part| old.get(part.clone()).is_some_and(|text| !text.is_empty())));
+        prop_assert!(gone.windows(2).all(|two| two[0].end < two[1].start));
+        if !gone.is_empty() {
+            let mut left = old.clone();
+            for part in gone.iter().rev() {
+                left.replace_range(part.clone(), "");
+            }
+            let mut rest = new.chars();
+            prop_assert!(left.chars().all(|sign| rest.any(|other| other == sign)));
+        }
+    }
+}

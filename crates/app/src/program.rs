@@ -515,7 +515,8 @@ impl Foresheet {
             Do::AltEnter => return self.alt_enter(program, id),
             Do::Change(which) => return self.go_to_change(program, id, which),
             Do::PutBack => {
-                let shown = self.tab_of(id).and_then(|tab| tab.pane.shown);
+                let shown = self.tab_of(id).and_then(|tab| tab.pane.shown.as_ref());
+                let shown = shown.map(|shown| shown.number);
                 if let (Some(number), Some(file)) = (shown, self.files.get_mut(&id)) {
                     file.put_back(number);
                     self.act(program, id, Do::HideChange)?;

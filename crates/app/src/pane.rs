@@ -2,29 +2,45 @@
 //! that belongs to the window around it, so that it can be shown in another program's window and be the same there (docs/plan.md, section 9).
 
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
-use foresheet_changes::Change;
+use foresheet_changes::{Change, words_gone};
 use foresheet_colors::Grammar;
 use foresheet_instance::Place;
 use paranoid_ui::{
-    Button, Color, Column, Container, Editor, EditorPlace, EditorText, Family, FindBar, Finding,
-    Icon, Id, Indent, Key, Label, LineEnds, MOST_CARETS, Menu, MenuItem, Modifiers, Panel,
-    Response, Row, Selected, Size, TextSize, Ui, UiError,
+    Button, Color, Container, Editor, EditorPlace, Family, FindBar, Finding, Icon, Id, Indent, Key,
+    Label, LineEnds, MOST_CARETS, Mark, Menu, MenuItem, Modifiers, Panel, Response, Row, Selected,
+    Size, TextBlock, TextSize, Ui, UiError,
 };
 use paranoid_ui_document::Encoding;
 
 use crate::carets::{Carets, Made, Past};
-use crate::changed::describe;
 use crate::colors::Language;
 use crate::file::{Act, File, FileId};
 use crate::indent::{describe as describe_indent, spaces};
-use crate::look::{BACKGROUNDS, Inks, mark};
+use crate::look::{BACKGROUNDS, Inks, gone, mark};
 use crate::program::Message;
 use crate::remembered::Remembered;
 
-/// The least room for the old text of a change: some six lines.
-const OLD: Size = Size::new(200, 110);
+/// The old text stands below the lines that are in its place now. Below more lines than this nobody would see it, and it stands above them.
+const NEAR: usize = 15;
+
+/// So many lines and bytes of an old text are shown. All of it is laid out at once, and a file that was written anew would take seconds.
+const MOST_LINES: usize = 200;
+const MOST_BYTES: usize = 1 << 15;
+
+/// How long the words of a change may be compared, at each key in it.
+const TO_COMPARE: Duration = Duration::from_millis(5);
+
+/// The buttons at the old text of a change, and what they do.
+const BESIDE_OLD: [(&str, Do); 4] = [
+    ("Put Back", Do::PutBack),
+    ("Previous", Do::Change(Which::Last)),
+    ("Next", Do::Change(Which::Next)),
+    ("Close", Do::HideChange),
+];
 
 /// Which of the changes since the last commit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,44 +142,53 @@ pub(crate) struct Pane {
     git: Id<Label>,
     /// The language, what lines are put in with, the encoding and how lines end, each with a menu.
     facts: [Id<Button<Message>>; 4],
-    old: Old,
-    /// The change whose old text is shown, by its number.
-    pub(crate) shown: Option<usize>,
+    pub(crate) shown: Option<Shown>,
     /// The bar for finding is open.
     is_finding: Cell<bool>,
     past: RefCell<Past>,
 }
 
-/// The old text of a change, below the text.
-struct Old {
-    panel: Id<Column>,
-    about: Id<Label>,
-    text: EditorText,
-    view: Id<Editor<Message>>,
+/// The change whose old text is shown in the document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Shown {
+    /// And of how many.
+    pub(crate) number: usize,
+    many: usize,
+    old: String,
+    /// The words of it that are others now.
+    gone: Vec<Range<usize>>,
 }
 
-impl Old {
-    fn new(ui: &mut Ui<Message>, parent: Id<impl Container>, id: FileId) -> Result<Self, UiError> {
-        let does = |what| Message::Do(id, what);
-        let panel = ui.add(parent, Column::new())?;
-        let row = ui.add(panel, Row::new())?;
-        let about = ui.add_expanding(row, Label::new(""))?;
-        let button = ui.add(row, Button::new("Put Back", does(Do::PutBack)).compact())?;
-        ui.set_tip(button, "The old text in the place of the new (Alt+Backspace)")?;
-        for (icon, tip, what) in [
-            (Icon::Back, "The change before (Alt+Up)", Do::Change(Which::Last)),
-            (Icon::Forward, "The next change (Alt+Down)", Do::Change(Which::Next)),
-            (Icon::Cross, "Close (Escape)", Do::HideChange),
-        ] {
-            let button = ui.add(row, Button::new("", does(what)).icon(icon).compact())?;
-            ui.set_tip(button, tip)?;
-        }
-        let text = EditorText::default();
-        let view = Editor::showing(&text).family(Family::Mono).without_wrapping().read_only();
-        let view = ui.add_view(panel, view, OLD)?;
-        ui.set_visible(panel, false)?;
-        Ok(Self { panel, about, text, view })
+impl Shown {
+    fn new(file: &File, change: &Change, (number, many): (usize, usize)) -> Self {
+        let old = file.changed.old(change);
+        let now = file.changed.now(change);
+        let start = Instant::now();
+        // Nobody looks for words in more, and without them nothing is marked.
+        let is_short = old.len().max(now.len()) <= MOST_BYTES;
+        let gone = is_short
+            .then(|| words_gone(&old, &now, &mut || start.elapsed() < TO_COMPARE).ok())
+            .flatten();
+        Self { number, many, gone: gone.unwrap_or_default(), old }
     }
+}
+
+/// As much of an old text as is shown, in whole lines, and how many lines there are after that.
+fn start_of(old: &str) -> (&str, usize) {
+    let (mut end, mut shown) = (0_usize, 0_usize);
+    for line in old.split('\n').take(MOST_LINES) {
+        let next = end.saturating_add(line.len()).saturating_add(usize::from(shown > 0));
+        if next > MOST_BYTES {
+            break;
+        }
+        (end, shown) = (next, shown.saturating_add(1));
+    }
+    (old.get(..end).unwrap_or_default(), old.split('\n').skip(shown).count())
+}
+
+/// The line that the old text of a change stands before.
+fn place_of_old(change: &Change) -> usize {
+    if change.new.len() > NEAR { change.new.start } else { change.new.end }
 }
 
 impl Pane {
@@ -184,7 +209,6 @@ impl Pane {
         let second = ui.add(row, Button::new("", does(Do::Act(1))).compact())?;
         ui.set_visible(notice, false)?;
         let editor = add_editor(ui, parent, file, look, at)?;
-        let old = Old::new(ui, parent, id)?;
         let find = FindBar::add(ui, parent, |what| does(Do::Find(what)))?;
         let row = ui.add(parent, Row::new())?;
         let menu = ui.add(row, Button::new("", does(Do::Menu)).icon(Icon::Menu).compact())?;
@@ -215,7 +239,6 @@ impl Pane {
             place,
             git,
             facts,
-            old,
             shown,
             is_finding: Cell::new(false),
             past: RefCell::default(),
@@ -235,9 +258,11 @@ impl Pane {
         ui.update_view(self.editor, |editor| editor.set_line_numbers(look.numbers))?;
         ui.update_view(self.editor, |editor| editor.set_text_size(size))?;
         ui.update_view(self.editor, |editor| editor.set_tab_width(look.tab))?;
-        ui.update_view(self.old.view, |editor| editor.set_tab_width(look.tab))?;
-        ui.update_view(self.old.view, |editor| editor.set_text_size(size))?;
         self.set_marks(ui, file)?;
+        if self.shown.is_some() {
+            // Its colours are others with another ground.
+            self.set_block(ui, file)?;
+        }
         self.restyle(ui)
     }
 
@@ -306,35 +331,64 @@ impl Pane {
         if !is_wanted && self.shown.is_none() {
             return Ok(());
         }
-        self.shown = Some(number);
-        let many = changes.len();
-        let about = format!("{} of {many}: {}", number.saturating_add(1), describe(change));
-        ui.set_text(self.old.about, &about)?;
-        self.old.text.set(&file.changed.old(change));
-        ui.set_visible(self.old.view, !change.old.is_empty())?;
-        ui.set_visible(self.old.panel, true)
+        self.shown = Some(Shown::new(file, change, (number, changes.len())));
+        self.set_block(ui, file)?;
+        self.tell_place(ui)
     }
 
-    /// The changes were worked out again: says which one is shown, without going there.
+    /// The changes were worked out again: the old text goes on with its own, without going there.
     pub(crate) fn tell_old(&mut self, ui: &mut Ui<Message>, file: &File) -> Result<(), UiError> {
-        let Some(number) = self.shown else { return Ok(()) };
+        let Some(shown) = &self.shown else { return Ok(()) };
         let changes = file.changed.changes();
-        let old = self.old.text.copy().to_string();
         // Others may have come before it.
-        let is_it = |change: &Change| file.changed.old(change) == old;
-        let same = changes.get(number).is_some_and(is_it).then_some(number);
-        let Some(number) = same.or_else(|| changes.iter().position(is_it)) else {
+        let is_it = |change: &Change| file.changed.old(change) == shown.old;
+        let same = changes.get(shown.number).is_some_and(is_it).then_some(shown.number);
+        let number = same.or_else(|| changes.iter().position(is_it));
+        let Some((number, change)) = number.and_then(|at| Some((at, changes.get(at)?))) else {
             return self.hide_change(ui);
         };
-        self.shown = Some(number);
-        let about = changes.get(number).map(describe).unwrap_or_default();
-        let about = format!("{} of {}: {about}", number.saturating_add(1), changes.len());
-        ui.set_text(self.old.about, &about)
+        let now = Shown::new(file, change, (number, changes.len()));
+        let line = ui.view(self.editor)?.block().map(|(_, line)| line);
+        // Set again it is brought in sight, and nothing is selected in it: only if it looks different.
+        let is_same = now.gone == shown.gone && line == Some(place_of_old(change));
+        self.shown = Some(now);
+        if !is_same {
+            self.set_block(ui, file)?;
+        }
+        self.tell_place(ui)
+    }
+
+    fn set_block(&self, ui: &mut Ui<Message>, file: &File) -> Result<(), UiError> {
+        let changes = file.changed.found();
+        let shown = self.shown.as_ref();
+        let own = shown
+            .zip(changes)
+            .and_then(|(shown, (of, changes))| Some((shown, of, changes.get(shown.number)?)));
+        let Some((shown, of, change)) = own else { return Ok(()) };
+        let behind = Mark::Behind(gone(ui.theme()));
+        // The end of its last line would be a line more.
+        let old = shown.old.strip_suffix('\n').unwrap_or(&shown.old);
+        let (old, more) = start_of(old);
+        let text = match more {
+            0 => old.to_owned(),
+            1 => format!("{old}\n\u{2026} and 1 more line"),
+            more => format!("{old}\n\u{2026} and {more} more lines"),
+        };
+        let mut block = TextBlock::new(place_of_old(change), text);
+        for part in shown.gone.iter().filter(|part| part.start < old.len()) {
+            block = block.mark(part.start..part.end.min(old.len()), behind);
+        }
+        block = BESIDE_OLD.iter().fold(block, |block, (words, _)| block.button(*words));
+        ui.update_view(self.editor, |editor| editor.set_block(of, Some(block)))
     }
 
     pub(crate) fn hide_change(&mut self, ui: &mut Ui<Message>) -> Result<(), UiError> {
-        self.shown = None;
-        ui.set_visible(self.old.panel, false)
+        if self.shown.take().is_some() {
+            let none = ui.view(self.editor)?.shared().copy();
+            ui.update_view(self.editor, |editor| editor.set_block(&none, None))?;
+            self.tell_place(ui)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn tell_place(&self, ui: &mut Ui<Message>) -> Result<(), UiError> {
@@ -344,7 +398,12 @@ impl Pane {
         let all = editor.selections();
         let many = if all.len() > 1 { format!("   {} carets", all.len()) } else { String::new() };
         self.past.borrow_mut().note(editor.shared().number(), all);
-        ui.set_text(self.place, &format!("Line {line}, column {column}{many}"))
+        let shown = self
+            .shown
+            .as_ref()
+            .map(|shown| format!("   change {} of {}", shown.number.saturating_add(1), shown.many));
+        let shown = shown.unwrap_or_default();
+        ui.set_text(self.place, &format!("Line {line}, column {column}{many}{shown}"))
     }
 
     /// Makes several carets of one, or others of several. Says whether that would be too many.
@@ -483,6 +542,9 @@ fn add_editor(
         .max_bytes(crate::file::MOST)
         .style(move |part| colors.style(part))
         .with_marks(move |number| does(Do::Change(Which::Number(number))))
+        .with_block(move |button| {
+            does(BESIDE_OLD.get(button).map_or(Do::HideChange, |(_, what)| *what))
+        })
         .on_change(move || does(Do::Edited))
         .on_move(move || does(Do::Moved))
         .on_sight(move || does(Do::Scrolled));
@@ -752,6 +814,19 @@ pub(crate) fn go_to(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn of_a_long_old_text_the_start_is_shown() {
+        assert_eq!(start_of("a\n\nb"), ("a\n\nb", 0));
+        assert_eq!(start_of(""), ("", 0));
+        let long = "ab\n".repeat(MOST_LINES + 10);
+        let (start, more) = start_of(long.trim_end());
+        assert_eq!((start.lines().count(), more), (MOST_LINES, 10));
+        // Not even one line.
+        let wide = "x".repeat(MOST_BYTES + 1);
+        assert_eq!(start_of(&format!("a\n{wide}\nb")), ("a", 2));
+        assert_eq!(start_of(&wide), ("", 1));
+    }
 
     #[test]
     fn alone_the_menu_is_the_documents_and_has_nothing_of_a_window() {

@@ -1,15 +1,15 @@
-//! What has changed since git's last commit, as it is worked with. The old text of a change is shown in a panel, which is told by its edges.
+//! What has changed since git's last commit, as it is worked with. The old text of a change is shown in a block, which is told by its edges.
 
 mod desk;
 
 use std::fs;
 use std::process::Command;
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use desk::{Desk, Shown, wait_for};
 
-/// The theme's, for the dark edges of what is raised or sunken: the panel with the old text has many.
+/// The theme's, for the dark edges of what is raised or sunken: the block with the old text has many.
 const SHADE: [u8; 3] = [0x6b, 0x60, 0x5b];
 /// Fewer points than those edges have, and more than typing changes.
 const EDGES: usize = 100;
@@ -61,7 +61,7 @@ fn open(name: &str, base: &str, now: &str) -> (Desk, Shown) {
     (desk, window)
 }
 
-/// The panel with the old text, told from how the window looked without it.
+/// The block with the old text, told from how the window looked without it.
 struct Panel(usize);
 
 impl Panel {
@@ -88,7 +88,7 @@ impl Panel {
     }
 
     fn wait_until_closed(&self, desk: &Desk) {
-        wait_for("the panel to close", || (!self.is_open(desk)).then_some(()));
+        wait_for("the block to close", || (!self.is_open(desk)).then_some(()));
     }
 
     fn stays_closed(&self, desk: &Desk) {
@@ -160,4 +160,48 @@ fn a_file_that_is_added_is_all_new_and_one_that_is_not_has_no_changes() {
     panel.stays_closed(&desk);
     git(&desk, "add new.txt");
     panel.open(&desk);
+}
+
+#[test]
+fn the_old_text_has_buttons_that_do_what_the_keys_do() {
+    let (desk, _window) = open("buttons", "one\ntwo\nthree\n", "one\n2\nthree\n");
+    let panel = Panel::new(&desk);
+    panel.open(&desk);
+    // The first of them, under the second line: "Put Back".
+    desk.click((90, 95));
+    panel.wait_until_closed(&desk);
+    desk.ctrl('s');
+    desk.wait_for_file("repo/f.txt", "one\ntwo\nthree\n");
+}
+
+#[test]
+fn what_is_typed_in_a_change_leaves_its_old_text_open() {
+    let (desk, _window) = open("stays", "one\ntwo\nthree\n", "one\n2\nthree\n");
+    let panel = Panel::new(&desk);
+    panel.open(&desk);
+    desk.types("x");
+    sleep(A_WHILE);
+    assert!(panel.is_open(&desk));
+    // And it is still the old text of this one.
+    desk.press_with(BACKSPACE, &[ALT]);
+    desk.ctrl('s');
+    desk.wait_for_file("repo/f.txt", "one\ntwo\nthree\n");
+}
+
+#[test]
+fn the_old_text_of_a_file_that_was_written_anew_is_there_at_once() {
+    let old = "a line of it\n".repeat(60_000);
+    let (desk, _window) = open("anew", &old, "all is new\n");
+    let panel = Panel::new(&desk);
+    panel.open(&desk);
+    let start = Instant::now();
+    desk.press(ESCAPE, false);
+    panel.wait_until_closed(&desk);
+    desk.press_with(ENTER, &[ALT]);
+    wait_for("the old text", || panel.is_open(&desk).then_some(()));
+    assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+    // And all of it comes back.
+    desk.press_with(BACKSPACE, &[ALT]);
+    desk.ctrl('s');
+    desk.wait_for_file("repo/f.txt", &old);
 }

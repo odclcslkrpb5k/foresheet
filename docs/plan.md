@@ -184,7 +184,8 @@ beside the scrollbar (owner). The shapes differ, so colour is not the only sign.
 
 **Built** (2026-12-30), but for these:
 
-- The old text is shown below the document and not in it (section 10, 9), without the words that changed.
+- The old text (2026-12-31) stands in the document, below the lines that are in its place now, or above them if those are more than 15: nobody would see it there. The words that are others are marked in it, but if hardly any
+  are left, and not in the new text. Of more than 200 lines or 32 KiB the start is shown, and how much more there is. Its buttons put it back, go to the change before and the next, and close it. It has no colours of code.
 - That only the line ends or the encoding differ is not said.
 - `reftable/` is followed, and not tested.
 

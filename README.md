@@ -37,7 +37,7 @@ edited, as git: `git config core.editor 'foresheet --wait'`.
 | Ctrl+F, F3, Shift+F3, Escape | find and replace, the next, the one before, close the bar |
 | Ctrl+G | go to a line |
 | Alt+Down, Alt+Up | the next change since the last commit, the one before |
-| Alt+Enter, or a click on a mark | the old text of a change |
+| Alt+Enter, or a click on a mark | the old text of a change, at its lines, with the words that are others now |
 | Ctrl++, Ctrl+-, Ctrl+0 | larger text, smaller, as large as the desktop's |
 | Alt+Backspace | puts the old text back, while it is shown |
 | Tab, Shift+Tab | the next stop, or selected lines in and out: with tabs or spaces, as the file has it |

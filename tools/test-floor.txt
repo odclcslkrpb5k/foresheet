@@ -2,7 +2,7 @@
 # commit that lowers a count says why. A 0 records a binary with none of its own:
 # what is in src/ is tested from tests/.
 foresheet-changes 0
-foresheet-changes::changes 7
+foresheet-changes::changes 9
 foresheet-colors 0
 foresheet-colors::reader 7
 foresheet-git 0
@@ -13,8 +13,8 @@ foresheet-instance::serve 3
 foresheet-instance::target 7
 foresheet-probe::bin/foresheet-probe 2
 foresheet-probe::screen 2
-foresheet::bin/foresheet 26
-foresheet::changes 4
+foresheet::bin/foresheet 27
+foresheet::changes 7
 foresheet::cli 5
 foresheet::editing 19
 foresheet::looks 8
