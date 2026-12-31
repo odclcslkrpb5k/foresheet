@@ -1,15 +1,22 @@
 //! A document as it is seen: its text, what it has to say, its search, and the line at the bottom with the menu. All that belongs to it and nothing
 //! that belongs to the window around it, so that it can be shown in another program's window and be the same there (docs/plan.md, section 9).
 
+use std::rc::Rc;
+
 use foresheet_changes::Change;
+use foresheet_colors::Grammar;
 use foresheet_instance::Place;
 use paranoid_ui::{
-    Button, Column, Container, Editor, EditorPlace, EditorText, Family, FindBar, Finding, Icon, Id,
-    Key, Label, LineEnds, Menu, MenuItem, Modifiers, Panel, Row, Size, Ui, UiError,
+    Button, Color, Column, Container, Editor, EditorPlace, EditorText, Family, FindBar, Finding,
+    Icon, Id, Key, Label, LineEnds, Menu, MenuItem, Modifiers, Panel, Row, Size, TextSize, Ui,
+    UiError,
 };
+use paranoid_ui_document::Encoding;
 
 use crate::changed::describe;
+use crate::colors::Language;
 use crate::file::{Act, File, FileId};
+use crate::look::{BACKGROUNDS, Inks, mark};
 use crate::program::Message;
 use crate::remembered::Remembered;
 
@@ -24,6 +31,29 @@ pub(crate) enum Which {
     Last,
     /// The one at the caret, or the next, with its old text.
     Here,
+    /// The one whose mark was pressed, with its old text.
+    Number(usize),
+}
+
+/// How all texts are shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Look {
+    Wrap,
+    Numbers,
+    Larger,
+    Smaller,
+    AsLargeAsOthers,
+    /// What is behind them; without one it is the toolkit's.
+    Background(Option<Color>),
+    AskForBackground,
+}
+
+/// What the line at the bottom tells of a text, and its menu changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fact {
+    Language,
+    Encoding,
+    Ends,
 }
 
 /// What can be done with a document.
@@ -42,8 +72,16 @@ pub(crate) enum Do {
     OpenFind,
     Find(Finding),
     GoToLine,
-    Wrap,
-    Numbers,
+    /// Other lines are seen.
+    Scrolled,
+    Look(Look),
+    /// Opens the menu of something that the line at the bottom tells.
+    Fact(Fact),
+    Language(Language),
+    /// Reads the file again as if it were in this encoding.
+    ReadAs(Encoding),
+    SaveAsEncoding(Encoding),
+    Ends(LineEnds),
     /// Goes to a change.
     Change(Which),
     PutBack,
@@ -68,8 +106,6 @@ pub(crate) enum Around {
 pub(crate) struct Pane {
     pub(crate) file: FileId,
     pub(crate) editor: Id<Editor<Message>>,
-    /// Holds the editor alone, so that another can take its place.
-    room: Id<Column>,
     notice: Id<Panel>,
     said: Id<Label>,
     buttons: [Id<Button<Message>>; 2],
@@ -77,7 +113,8 @@ pub(crate) struct Pane {
     menu: Id<Button<Message>>,
     place: Id<Label>,
     git: Id<Label>,
-    encoding: Id<Label>,
+    /// The language, the encoding and how lines end, each with a menu.
+    facts: [Id<Button<Message>>; 3],
     old: Old,
     /// The change whose old text is shown, by its number.
     pub(crate) shown: Option<usize>,
@@ -132,8 +169,7 @@ impl Pane {
         let first = ui.add(row, Button::new("", does(Do::Act(0))).compact())?;
         let second = ui.add(row, Button::new("", does(Do::Act(1))).compact())?;
         ui.set_visible(notice, false)?;
-        let room = ui.add_expanding(parent, Column::new())?;
-        let editor = add_editor(ui, room, file, look, at)?;
+        let editor = add_editor(ui, parent, file, look, at)?;
         let old = Old::new(ui, parent, id)?;
         let find = FindBar::add(ui, parent, |what| does(Do::Find(what)))?;
         let row = ui.add(parent, Row::new())?;
@@ -141,13 +177,21 @@ impl Pane {
         ui.set_tip(menu, "Menu (F10)")?;
         let place = ui.add_expanding(row, Label::new(""))?;
         let git = ui.add(row, Label::new("").dim())?;
-        let encoding = ui.add(row, Label::new(""))?;
+        let mut fact = |tip: &str, what| {
+            let button = ui.add(row, Button::new("", does(what)).compact())?;
+            ui.set_tip(button, tip)?;
+            Ok(button)
+        };
+        let facts = [
+            fact("Language", Do::Fact(Fact::Language))?,
+            fact("Encoding", Do::Fact(Fact::Encoding))?,
+            fact("How lines end", Do::Fact(Fact::Ends))?,
+        ];
         let buttons = [first, second];
         let shown = None;
         Ok(Self {
             file: id,
             editor,
-            room,
             notice,
             said,
             buttons,
@@ -155,7 +199,7 @@ impl Pane {
             menu,
             place,
             git,
-            encoding,
+            facts,
             old,
             shown,
         })
@@ -163,15 +207,40 @@ impl Pane {
 
     /// Shows the text in another way, at the same place.
     pub(crate) fn set_look(
-        &mut self,
+        &self,
         ui: &mut Ui<Message>,
         file: &File,
         look: &Remembered,
     ) -> Result<(), UiError> {
-        let at = ui.view(self.editor)?.place();
-        ui.remove(self.editor)?;
-        self.editor = add_editor(ui, self.room, file, look, Some(at))?;
-        self.tell(ui, file)
+        file.colors.set_inks(Inks::on(ui.theme()));
+        let size = size(ui, look);
+        ui.update_view(self.editor, |editor| editor.set_wrapping(look.wraps))?;
+        ui.update_view(self.editor, |editor| editor.set_line_numbers(look.numbers))?;
+        ui.update_view(self.editor, |editor| editor.set_text_size(size))?;
+        ui.update_view(self.old.view, |editor| editor.set_text_size(size))?;
+        self.set_marks(ui, file)?;
+        self.restyle(ui)
+    }
+
+    /// Draws the colours anew.
+    pub(crate) fn restyle(&self, ui: &mut Ui<Message>) -> Result<(), UiError> {
+        ui.update_view(self.editor, Editor::restyle)
+    }
+
+    /// Shows beside the text what is not in the last commit.
+    pub(crate) fn set_marks(&self, ui: &mut Ui<Message>, file: &File) -> Result<(), UiError> {
+        let theme = *ui.theme();
+        let none = file.text.copy();
+        let (of, changes) = file.changed.found().unwrap_or((&none, &[]));
+        let marks = changes.iter().map(|change| mark(change, &theme)).collect();
+        ui.update_view(self.editor, |editor| editor.set_marks(of, marks))
+    }
+
+    /// Says which lines are seen, so that they get their colours first.
+    pub(crate) fn see(&self, ui: &Ui<Message>, file: &File) -> Result<(), UiError> {
+        let (first, last) = ui.view(self.editor)?.in_sight();
+        file.colors.see(first.line..last.line.saturating_add(1));
+        Ok(())
     }
 
     /// Says what there is to say of the file.
@@ -189,9 +258,14 @@ impl Pane {
             LineEnds::Unix => "LF",
             LineEnds::Dos => "CRLF",
         };
-        ui.set_text(self.encoding, &format!("{}   {ends}", file.encoding()))?;
+        let language = file.colors.is().unwrap_or("Plain Text");
+        for (button, text) in self.facts.iter().zip([language, &file.encoding_name(), ends]) {
+            ui.set_text(*button, text)?;
+        }
+        let [language, ..] = self.facts;
+        ui.set_tip(language, file.colors.stopped().unwrap_or("Language"))?;
         ui.set_text(self.git, &file.changed.say())?;
-        self.tell_place(ui, file)
+        self.tell_place(ui)
     }
 
     /// Goes to a change, and shows its old text if that is wanted or shown already.
@@ -241,10 +315,7 @@ impl Pane {
         ui.set_visible(self.old.panel, false)
     }
 
-    pub(crate) fn tell_place(&self, ui: &mut Ui<Message>, file: &File) -> Result<(), UiError> {
-        if file.has_long_line {
-            return ui.set_text(self.place, "");
-        }
+    pub(crate) fn tell_place(&self, ui: &mut Ui<Message>) -> Result<(), UiError> {
         let (line, column) = ui.view(self.editor)?.line_and_column();
         let (line, column) = (line.saturating_add(1), column.saturating_add(1));
         ui.set_text(self.place, &format!("Line {line}, column {column}"))
@@ -268,6 +339,24 @@ impl Pane {
         }
     }
 
+    /// Opens the menu of something that the line at the bottom tells.
+    pub(crate) fn open_fact(
+        &self,
+        ui: &mut Ui<Message>,
+        file: &File,
+        fact: Fact,
+    ) -> Result<(), UiError> {
+        let [language, encoding, ends] = self.facts;
+        let (button, menu) = match fact {
+            Fact::Language => (language, language_menu(file)),
+            Fact::Encoding => (encoding, encoding_menu(file)),
+            Fact::Ends => (ends, ends_menu(file)),
+        };
+        // Afterwards the keyboard is the text's, and not the button's.
+        ui.focus(self.editor)?;
+        ui.open_menu_by(button, None, menu)
+    }
+
     /// Opens the menu above its button. `around` says what the window can do, or nothing if it is another program's.
     pub(crate) fn open_menu(
         &self,
@@ -276,6 +365,7 @@ impl Pane {
         look: &Remembered,
         around: Option<Window>,
     ) -> Result<(), UiError> {
+        ui.focus(self.editor)?;
         ui.open_menu_by(
             self.menu,
             None,
@@ -289,20 +379,34 @@ impl Pane {
     }
 }
 
+/// How large the text is, or nothing if it is as large as all other.
+fn size(ui: &Ui<Message>, look: &Remembered) -> Option<TextSize> {
+    (look.size != 100).then(|| ui.typefaces().size().scaled(look.size))
+}
+
 fn add_editor(
     ui: &mut Ui<Message>,
-    room: Id<Column>,
+    parent: Id<impl Container>,
     file: &File,
     look: &Remembered,
     at: Option<EditorPlace>,
 ) -> Result<Id<Editor<Message>>, UiError> {
     let id = file.id;
+    let does = move |what| Message::Do(id, what);
+    let colors = Rc::clone(&file.colors);
+    colors.set_inks(Inks::on(ui.theme()));
     let mut editor = Editor::showing(&file.text)
         .family(Family::Mono)
         .keeps_indent()
         .max_bytes(crate::file::MOST)
-        .on_change(move || Message::Do(id, Do::Edited))
-        .on_move(move || Message::Do(id, Do::Moved));
+        .style(move |part| colors.style(part))
+        .with_marks(move |number| does(Do::Change(Which::Number(number))))
+        .on_change(move || does(Do::Edited))
+        .on_move(move || does(Do::Moved))
+        .on_sight(move || does(Do::Scrolled));
+    if let Some(size) = size(ui, look) {
+        editor = editor.text_size(size);
+    }
     if look.numbers {
         editor = editor.line_numbers();
     }
@@ -312,7 +416,90 @@ fn add_editor(
     if let Some(at) = at {
         editor = editor.at(at);
     }
-    ui.add_view(room, editor, Size::new(200, 100))
+    let editor = ui.add_view(parent, editor, Size::new(200, 100))?;
+    Ok(editor)
+}
+
+fn encoding_menu(file: &File) -> Menu<Message> {
+    let id = file.id;
+    let (own, _) = file.encoding();
+    let all = |what: fn(Encoding) -> Do| {
+        let item = move |encoding: Encoding| {
+            MenuItem::new(encoding.name(), Message::Do(id, what(encoding))).radio(encoding == own)
+        };
+        Encoding::ALL.into_iter().map(item).fold(Menu::new(), Menu::item)
+    };
+    // Reading again throws away what is not saved. That can be undone, but nobody expects it here.
+    let can_read = file.path().is_some() && !file.is_unsaved();
+    Menu::new()
+        .item(MenuItem::submenu("Save as", all(Do::SaveAsEncoding)))
+        .item(MenuItem::submenu("Read again as", all(Do::ReadAs)).enabled(can_read))
+}
+
+fn ends_menu(file: &File) -> Menu<Message> {
+    let id = file.id;
+    let own = file.text.line_ends();
+    let item = |label: &str, ends: LineEnds| {
+        MenuItem::new(label, Message::Do(id, Do::Ends(ends))).radio(ends == own)
+    };
+    Menu::new()
+        .item(item("LF (Linux and all others)", LineEnds::Unix))
+        .item(item("CRLF (Windows)", LineEnds::Dos))
+}
+
+fn language_menu(file: &File) -> Menu<Message> {
+    let id = file.id;
+    let own = file.colors.language();
+    let item = |label: &str, language| {
+        MenuItem::new(label, Message::Do(id, Do::Language(language))).radio(language == own)
+    };
+    // Some hundred are too many for one menu.
+    let names = Grammar::names();
+    let mut menu = Menu::new()
+        .item(item("By the File's Name", Language::Found))
+        .item(item("Plain Text", Language::Plain))
+        .separator();
+    for (label, letters) in [
+        ("A to C", 'a'..='c'),
+        ("D to G", 'd'..='g'),
+        ("H to L", 'h'..='l'),
+        ("M to P", 'm'..='p'),
+        ("Q to S", 'q'..='s'),
+        ("T to Z", 't'..='z'),
+    ] {
+        let is_own = |name: &&&str| {
+            // One that begins with no letter is with the first.
+            let first = name.chars().next().map_or('a', |sign| sign.to_ascii_lowercase());
+            let first = if first.is_ascii_lowercase() { first } else { 'a' };
+            letters.contains(&first)
+        };
+        let items = names.iter().filter(is_own).map(|name| item(name, Language::Named(name)));
+        menu = menu.item(MenuItem::submenu(label, items.fold(Menu::new(), Menu::item)));
+    }
+    menu
+}
+
+fn looks_menu(id: FileId, look: &Remembered) -> (Menu<Message>, Menu<Message>) {
+    let own =
+        |label: &str, keys: &str, what| MenuItem::new(label, Message::Do(id, what)).shortcut(keys);
+    let sizes = Menu::new()
+        .item(own("Larger", "Ctrl++", Do::Look(Look::Larger)))
+        .item(own("Smaller", "Ctrl+-", Do::Look(Look::Smaller)))
+        .item(
+            own("As the Desktop's", "Ctrl+0", Do::Look(Look::AsLargeAsOthers))
+                .enabled(look.size != 100),
+        );
+    let ground = |label, color| {
+        own(label, "", Do::Look(Look::Background(color))).radio(look.background == color)
+    };
+    let all = BACKGROUNDS.iter().map(|(label, color)| ground(label, Some(*color)));
+    let is_other =
+        look.background.is_some_and(|own| !BACKGROUNDS.iter().any(|(_, one)| *one == own));
+    let grounds = all
+        .fold(Menu::new().item(ground("As the Window", None)), Menu::item)
+        .separator()
+        .item(own("Other\u{2026}", "", Do::Look(Look::AskForBackground)).radio(is_other));
+    (sizes, grounds)
 }
 
 /// What the window can do just now.
@@ -333,6 +520,7 @@ fn menu(
         |label: &str, keys: &str, what| MenuItem::new(label, Message::Do(id, what)).shortcut(keys);
     let outer =
         |label: &str, keys: &str, what| MenuItem::new(label, Message::Around(what)).shortcut(keys);
+    let (sizes, grounds) = looks_menu(id, look);
     let mut menu = Menu::new();
     if around.is_some() {
         let name = |path: &std::path::PathBuf| path.display().to_string();
@@ -365,8 +553,10 @@ fn menu(
         .item(own("Previous Change", "Alt+Up", Do::Change(Which::Last)).enabled(has_changes))
         .item(own("Show Old Text", "Alt+Enter", Do::Change(Which::Here)).enabled(has_changes))
         .separator()
-        .item(own("Wrap Lines", "", Do::Wrap).check(look.wraps))
-        .item(own("Line Numbers", "", Do::Numbers).check(look.numbers));
+        .item(own("Wrap Lines", "", Do::Look(Look::Wrap)).check(look.wraps))
+        .item(own("Line Numbers", "", Do::Look(Look::Numbers)).check(look.numbers))
+        .item(MenuItem::submenu("Text Size", sizes))
+        .item(MenuItem::submenu("Background", grounds));
     if let Some(window) = around {
         menu = menu
             .separator()
@@ -397,6 +587,9 @@ pub(crate) fn key(key: Key, held: Modifiers) -> Option<Do> {
                 ('s', true) => Some(Do::SaveAs),
                 ('f' | 'h', false) => Some(Do::OpenFind),
                 ('g', false) => Some(Do::GoToLine),
+                ('+' | '=', _) => Some(Do::Look(Look::Larger)),
+                ('-' | '_', _) => Some(Do::Look(Look::Smaller)),
+                ('0', false) => Some(Do::Look(Look::AsLargeAsOthers)),
                 _ => None,
             }
         }
@@ -443,7 +636,16 @@ mod tests {
         let alone = labels(None);
         let own = Window { has_several_tabs: true, has_unsaved: true };
         let whole = labels(Some(own));
-        for label in ["Save", "Save As", "Reload", "Find", "Go to Line", "Wrap", "Line Numbers"] {
+        for label in [
+            "Save",
+            "Save As",
+            "Reload",
+            "Find",
+            "Go to Line",
+            "Wrap",
+            "Line Numbers",
+            "Background",
+        ] {
             assert!(alone.contains(label) && whole.contains(label), "{label}");
         }
         for label in ["New", "Open", "Save All", "Tab", "Window"] {

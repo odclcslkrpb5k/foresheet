@@ -59,8 +59,7 @@ pub(crate) struct Found {
     /// Lines are counted from 0.
     changes: Arc<[Change]>,
     base: Arc<str>,
-    /// The number of the text.
-    number: u64,
+    of: TextCopy,
 }
 
 /// The changes, or why there are none.
@@ -142,6 +141,14 @@ impl Changed {
         }
     }
 
+    /// The changes with the text that they were found in, for the marks beside it. Nothing if there are none to be shown.
+    pub(crate) fn found(&self) -> Option<(&TextCopy, &[Change])> {
+        match &self.marks {
+            Some(Ok(found)) => Some((&found.of, &found.changes)),
+            Some(Err(_)) | None => None,
+        }
+    }
+
     /// For the line at the bottom: the branch and how many changes there are, or why that is not known.
     pub(crate) fn say(&self) -> String {
         match &self.marks {
@@ -172,7 +179,8 @@ impl Changed {
     pub(crate) fn put_back(&self, text: &EditorText, number: usize) -> Option<Edit> {
         let Some(Ok(found)) = &self.marks else { return None };
         let change = found.changes.get(number)?;
-        (found.number == text.number()).then(|| put_back(&text.copy(), change, self.old(change)))
+        (found.of.number() == text.number())
+            .then(|| put_back(&text.copy(), change, self.old(change)))
     }
 }
 
@@ -189,7 +197,7 @@ fn marks(base: Arc<str>, copy: &TextCopy) -> Marks {
     let start = Instant::now();
     let changes = changes(&base, &text, &mut || start.elapsed() < PATIENCE);
     let changes = changes.map_err(|_gave_up| "too different from git's to compare")?.into();
-    Ok(Found { changes, base, number: copy.number() })
+    Ok(Found { changes, base, of: copy.clone() })
 }
 
 fn put_back(copy: &TextCopy, change: &Change, old: String) -> Edit {

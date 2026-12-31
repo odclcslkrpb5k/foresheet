@@ -1,0 +1,24 @@
+[package]
+name = "foresheet-colors"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+syntect.workspace = true
+
+# build.rs makes the set of grammars from two-face's, without those whose licences do not allow it. two-face is in no program.
+[build-dependencies]
+syntect = { workspace = true, features = ["yaml-load"] }
+two-face.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+two-face.workspace = true
+
+[lints]
+workspace = true

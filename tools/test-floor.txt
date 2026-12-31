@@ -3,6 +3,8 @@
 # what is in src/ is tested from tests/.
 foresheet-changes 0
 foresheet-changes::changes 7
+foresheet-colors 0
+foresheet-colors::reader 7
 foresheet-git 0
 foresheet-git::git 11
 foresheet-instance 2
@@ -11,8 +13,9 @@ foresheet-instance::serve 3
 foresheet-instance::target 7
 foresheet-probe::bin/foresheet-probe 2
 foresheet-probe::screen 2
-foresheet::bin/foresheet 7
+foresheet::bin/foresheet 12
 foresheet::changes 4
 foresheet::cli 5
 foresheet::editing 14
+foresheet::looks 5
 foresheet::one_program 8

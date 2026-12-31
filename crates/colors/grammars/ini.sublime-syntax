@@ -1,0 +1,37 @@
+%YAML 1.2
+---
+# Our own, as the one that bat has comes without a licence. For what desktops, services and most small programs are set up with: sections, names, values.
+name: INI
+file_extensions: [ini, INI, cfg, conf, desktop, service, socket, timer, mount, target, network, netdev, inf, reg, theme, properties, editorconfig, .editorconfig, .npmrc, npmrc, pylintrc, .pylintrc, .flake8, flake8, mimeapps.list]
+scope: source.ini
+contexts:
+  main:
+    - match: '^\s*[;#].*$'
+      scope: comment.line.ini
+    - match: '^\s*(\[)([^\]\n]*)(\]?)'
+      scope: meta.section.ini
+      captures:
+        2: entity.name.section.ini
+    - match: '^\s*([^=:\s\[;#][^=:\n]*?)\s*([=:])'
+      captures:
+        1: entity.other.attribute-name.ini
+        2: keyword.operator.assignment.ini
+      push: value
+  value:
+    - match: '\n'
+      pop: true
+    - match: '(?<=\s)[;#].*'
+      scope: comment.line.ini
+    - match: '"'
+      push:
+        - meta_scope: string.quoted.double.ini
+        - match: '\\.'
+          scope: constant.character.escape.ini
+        - match: '"|(?=\n)'
+          pop: true
+    - match: '\$\{[^}\n]*\}|%[A-Za-z%]'
+      scope: constant.character.escape.ini
+    - match: '(?i)\b(true|false|yes|no|on|off|none|null)\b(?=\s*$)'
+      scope: constant.language.ini
+    - match: '(?<=[=:\s])[-+]?(0x[0-9A-Fa-f]+|\d+(\.\d+)?)\b(?=\s*([;#]|$))'
+      scope: constant.numeric.ini

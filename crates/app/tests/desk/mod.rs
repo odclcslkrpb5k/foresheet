@@ -213,6 +213,15 @@ impl Desk {
     }
 
     /// Waits until a file has this in it.
+    pub(crate) fn click(&self, at: (i16, i16)) {
+        for (kind, detail) in
+            [(MOTION_NOTIFY_EVENT, 0), (BUTTON_PRESS_EVENT, 1), (BUTTON_RELEASE_EVENT, 1)]
+        {
+            self.x.xtest_fake_input(kind, detail, 0, self.root, at.0, at.1, 0).unwrap();
+            self.x.get_input_focus().unwrap().reply().unwrap();
+        }
+    }
+
     /// How many points of the screen have this colour, as red, green and blue.
     pub(crate) fn count(&self, color: [u8; 3]) -> usize {
         let size = self.x.get_geometry(self.root).unwrap().reply().unwrap();

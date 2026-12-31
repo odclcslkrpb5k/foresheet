@@ -42,6 +42,7 @@ step "format" cargo fmt --all --check
 step "clippy" clippy
 step "dependencies" tools/deny
 step "release build" cargo build --workspace --release --locked
+step "install" tools/test-install
 step "tests" cargo nextest run --workspace --locked --no-fail-fast
 step "test floor" rust-checks test-floor --workspace
 # After the tests: a planted bug often adds or removes a panic, and would stop here before its test.

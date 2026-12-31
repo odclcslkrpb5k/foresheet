@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Installs, installs over that and removes, in a folder of its own, and sees to it that somebody else's program stays.
+{
+set -euo pipefail
+shopt -s inherit_errexit
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+fail() { printf 'test-install: %s\n' "$*" >&2; exit 1; }
+files() { find "$work" ! -type d -printf '%P\n' | LC_ALL=C sort; }
+
+all='bin/foresheet
+share/applications/foresheet.desktop
+share/icons/hicolor/scalable/apps/foresheet.svg'
+for _ in 1 2; do
+  tools/install --prefix "$work" >/dev/null
+  [[ $(files) == "$all" ]] || fail "other files than wanted: $(files)"
+done
+"$work/bin/foresheet" --help >/dev/null || fail "it does not start"
+"$work/bin/foresheet" --notices | grep -q 'MIT License' || fail "no licences of the grammars"
+if grep -q '@' "$work/share/applications/foresheet.desktop"; then fail "the entry is not filled in"; fi
+[[ $(grep -c "^\(Try\)\?Exec=$work/bin/foresheet" "$work/share/applications/foresheet.desktop") == 3 ]] || fail "the entry starts another program"
+tools/install --prefix "$work" --uninstall >/dev/null
+[[ -z $(files) ]] || fail "left behind: $(files)"
+
+printf 'theirs\n' >"$work/bin/foresheet"
+if tools/install --prefix "$work" >/dev/null 2>&1; then fail "it replaced somebody else's program"; fi
+if tools/install --prefix "$work" --uninstall >/dev/null 2>&1; then fail "it removed somebody else's program"; fi
+[[ $(cat "$work/bin/foresheet") == theirs ]] || fail "somebody else's program is another now"
+if tools/install --prefix "$work/a b" >/dev/null 2>&1; then fail "it took a folder that an entry cannot name"; fi
+printf 'installs, updates and removes, and touches nothing else\n'
+exit
+}

@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Installs this checkout's release build for one user, or removes it. Run on the host, after the gate or a release build:
+#
+#   tools/install [--prefix DIR]               into ~/.local, or DIR
+#   tools/install [--prefix DIR] --uninstall   takes away what it put there
+#
+# A Foresheet that runs goes on as it is, and the new one is there once that is closed. FORESHEET_PREBUILT is the program, if it is not the gate's.
+{
+set -euo pipefail
+shopt -s inherit_errexit
+cd "$(dirname "$0")/.."
+
+die() { printf 'install: %s\n' "$*" >&2; exit 1; }
+
+prefix=$HOME/.local
+uninstall=0
+while (($#)); do
+  case "$1" in
+    --prefix) prefix=${2:?--prefix needs a folder}; shift 2 ;;
+    --uninstall) uninstall=1; shift ;;
+    *) die "no such option: $1" ;;
+  esac
+done
+# It goes into the desktop file as it is, and into a sed replacement: only what means nothing in either.
+[[ $prefix == /* && ! $prefix =~ [^A-Za-z0-9/._+-] ]] || die "the folder must be an absolute path of A-Z a-z 0-9 / . _ + -: $prefix"
+
+bin=$prefix/bin/foresheet
+entry=$prefix/share/applications/foresheet.desktop
+icon=$prefix/share/icons/hicolor/scalable/apps/foresheet.svg
+
+# Somebody else's program of that name is not ours to replace or remove. Ours comes with its entry.
+if [[ -e $bin || -L $bin ]] && ! grep -qxF "TryExec=$bin" "$entry" 2>/dev/null; then
+  die "$bin is there already, and not from here"
+fi
+
+tell_desktop() {
+  if command -v update-desktop-database >/dev/null; then
+    update-desktop-database "$prefix/share/applications" 2>/dev/null || true
+  fi
+  if command -v gtk-update-icon-cache >/dev/null && [[ -f $prefix/share/icons/hicolor/index.theme ]]; then
+    gtk-update-icon-cache -q "$prefix/share/icons/hicolor" 2>/dev/null || true
+  fi
+}
+
+if ((uninstall)); then
+  rm -f "$bin" "$entry" "$icon"
+  tell_desktop
+  printf 'removed Foresheet from %s\nWhat it remembers stays in ~/.local/state/foresheet, with unsaved text if there is any.\n' "$prefix"
+  exit 0
+fi
+
+from=${FORESHEET_PREBUILT:-.cache/target/release/foresheet}
+[[ -x $from ]] || die "no release build at $from: run the gate first, or cargo build --release"
+"$from" --help >/dev/null || die "the program does not run here"
+
+mkdir -p "$(dirname "$bin")" "$(dirname "$entry")" "$(dirname "$icon")"
+# Each is put beside its place and renamed, so that nobody meets half a file. The entry first: it says whose the program is.
+sed "s|@BIN@|$bin|g" data/foresheet.desktop.in >"$entry.new"
+mv -f "$entry.new" "$entry"
+place() {
+  install -m "$1" "$2" "$3.new"
+  mv -f "$3.new" "$3"
+}
+place 644 data/foresheet.svg "$icon"
+place 755 "$from" "$bin"
+tell_desktop
+
+printf 'installed %s, with its desktop entry and icon\n' "$bin"
+printf 'To open text files with it by default:\n  xdg-mime default foresheet.desktop text/plain\n'
+printf 'For the messages of git:\n  git config --global core.editor "foresheet --wait"\n'
+exit
+}

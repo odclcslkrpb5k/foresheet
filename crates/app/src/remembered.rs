@@ -7,8 +7,15 @@ use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::{Path, PathBuf};
 use std::{env, fs, io, thread};
 
+use paranoid_ui::Color;
+
+use crate::look::{read_color, write_color};
+
 /// Files that are remembered. More than a menu is quick to look through would be of no use.
 const RECENT: usize = 12;
+
+/// How small and how large text can be, in percent.
+pub(crate) const SIZES: std::ops::RangeInclusive<u16> = 50..=400;
 
 /// The longest file that is read, in bytes: far more than so many paths take.
 const LONGEST: u64 = 1 << 18;
@@ -17,14 +24,23 @@ const LONGEST: u64 = 1 << 18;
 pub(crate) struct Remembered {
     pub(crate) wraps: bool,
     pub(crate) numbers: bool,
+    /// How large text is, in percent of what the desktop has.
+    pub(crate) size: u16,
+    /// What is behind texts, if that is not the toolkit's own.
+    pub(crate) background: Option<Color>,
     /// The last one first.
     pub(crate) recent: Vec<PathBuf>,
 }
 
 impl Default for Remembered {
     fn default() -> Self {
-        Self { wraps: false, numbers: true, recent: Vec::new() }
+        Self { wraps: false, numbers: true, size: 100, background: None, recent: Vec::new() }
     }
+}
+
+/// What stands behind the first word of a line.
+fn rest(line: &[u8]) -> Option<&str> {
+    Some(str::from_utf8(line).ok()?.split_once(' ')?.1)
 }
 
 fn place() -> Option<PathBuf> {
@@ -52,6 +68,13 @@ impl Remembered {
                 b"wrap no" => known.wraps = false,
                 b"numbers yes" => known.numbers = true,
                 b"numbers no" => known.numbers = false,
+                _ if line.starts_with(b"size ") => {
+                    let size = rest(line).and_then(|size| size.parse().ok());
+                    known.size = size.filter(|size| SIZES.contains(size)).unwrap_or(known.size);
+                }
+                _ if line.starts_with(b"background ") => {
+                    known.background = rest(line).and_then(read_color);
+                }
                 _ => {
                     let path =
                         line.strip_prefix(b"recent ").map(|path| OsString::from_vec(path.into()));
@@ -65,7 +88,15 @@ impl Remembered {
 
     fn to_bytes(&self) -> Vec<u8> {
         let word = |is_on| if is_on { "yes" } else { "no" };
-        let looks = format!("wrap {}\nnumbers {}\n", word(self.wraps), word(self.numbers));
+        let mut looks = format!(
+            "wrap {}\nnumbers {}\nsize {}\n",
+            word(self.wraps),
+            word(self.numbers),
+            self.size
+        );
+        if let Some(color) = self.background {
+            looks.extend(["background ", &write_color(color), "\n"]);
+        }
         let mut bytes = looks.into_bytes();
         for path in &self.recent {
             bytes.extend(b"recent ");
@@ -117,15 +148,24 @@ mod tests {
 
     #[test]
     fn what_is_kept_is_read_again_and_nonsense_is_passed_over() {
-        let mut known = Remembered { wraps: true, numbers: false, recent: Vec::new() };
+        let mut known = Remembered {
+            wraps: true,
+            numbers: false,
+            size: 130,
+            background: read_color("#1e1e1e"),
+            recent: Vec::new(),
+        };
         for name in ["/a", "/b c", "/a", "/\u{e9}"] {
             known.opened(Path::new(name));
         }
         assert_eq!(known.recent, ["/\u{e9}", "/a", "/b c"].map(PathBuf::from));
         assert!(!known.opened(Path::new("/x\nwrap no")));
         assert_eq!(Remembered::parse(&known.to_bytes()), known);
-        let strange = Remembered::parse(b"wrap perhaps\nrecent a\n\xff\xfe\nrecent /a");
+        let strange = Remembered::parse(
+            b"wrap perhaps\nsize 9\nsize x\nbackground pink\nrecent a\n\xff\xfe\nrecent /a",
+        );
         assert_eq!(strange.recent, [PathBuf::from("/a")]);
+        assert_eq!((strange.size, strange.background), (100, None));
         for n in 0..30 {
             known.opened(Path::new(&format!("/{n}")));
         }

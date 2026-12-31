@@ -13,7 +13,7 @@ use std::time::Duration;
 use foresheet_git::Follower;
 use foresheet_instance::{Ask, Claim, Home, Knock, Place, Reply, Target, leave_session, serve};
 use paranoid_ui::{
-    App, Button, Dialog, Editor, EditorPlace, Entry, FileAnswer, FileDialog, FileEvent,
+    App, Button, Color, Dialog, Editor, EditorPlace, Entry, FileAnswer, FileDialog, FileEvent,
     FileRequest, Finding, Id, KeepAlive, Label, Options, Program, Proxy, Row, TabId, UiError,
     Window, WindowId, run,
 };
@@ -22,8 +22,9 @@ use paranoid_ui_document::{Found, recovery_folder};
 use crate::Failure;
 use crate::changed::{at, beside};
 use crate::file::{About, Act, File, FileId, Loaded, MOST, Paths};
-use crate::pane::{self, Around, Do, Which, act, go_to};
-use crate::remembered::Remembered;
+use crate::look::{read_color, theme, write_color};
+use crate::pane::{self, Around, Do, Look, Which, act, go_to};
+use crate::remembered::{Remembered, SIZES};
 use crate::steps::Steps;
 use crate::window::{Frame, Tab};
 
@@ -61,6 +62,13 @@ pub(crate) enum Message {
     WindowClosed,
     /// A question was answered with nothing to do.
     Nothing,
+    /// A window has the keyboard now.
+    Focused,
+    /// Another colour was typed for what is behind texts.
+    Background(String),
+    /// What was typed is to stay, or the window that asked is gone.
+    KeepBackground,
+    BackgroundClosed,
     /// In one of these folders, git has changed something.
     Git(Arc<[PathBuf]>),
     /// A frame was handed to the X server.
@@ -124,6 +132,8 @@ struct Foresheet {
     to_name: VecDeque<FileId>,
     /// The window that asks for a line, what is typed there, and the file.
     goes: Option<(WindowId, Id<Entry<Message>>, FileId)>,
+    /// The window that asks for a colour, and what it was before.
+    asks_background: Option<(WindowId, Option<Color>)>,
     /// Until the first files are there: without it a program without a window ends.
     first: Option<KeepAlive>,
     /// While the first frame is waited for, if that was asked for.
@@ -305,6 +315,32 @@ impl App for Foresheet {
                 }
             }
             Message::Nothing => {}
+            Message::Focused => {
+                // Where nothing tells of commits, as on a network drive, they are seen now.
+                let seen = from.and_then(|window| self.seen_in(program, window));
+                if let Some(file) = seen.and_then(|id| self.files.get_mut(&id)) {
+                    file.ask_git();
+                }
+            }
+            Message::Background(text) => {
+                if let Some(color) = read_color(&text) {
+                    self.look.background = Some(color);
+                    self.set_look(program, false)?;
+                }
+            }
+            Message::KeepBackground => {
+                if let Some((window, _)) = self.asks_background.take() {
+                    self.look.keep();
+                    program.close(window);
+                }
+            }
+            Message::BackgroundClosed => {
+                // Without an answer it is what it was.
+                if let Some((_, before)) = self.asks_background.take() {
+                    self.look.background = before;
+                    self.set_look(program, true)?;
+                }
+            }
             Message::Git(folders) => {
                 for file in self.files.values_mut() {
                     if file.changed.folders().iter().any(|own| folders.contains(&own.path)) {
@@ -356,6 +392,7 @@ impl Foresheet {
             asks: None,
             to_name: VecDeque::new(),
             goes: None,
+            asks_background: None,
             first: None,
             until_shown: None,
         }
@@ -396,8 +433,10 @@ impl Foresheet {
         let before = file.path().map(Path::to_owned);
         let is_known = matches!(about, About::Known(_));
         let is_marked = matches!(about, About::Marked(_));
+        let is_edited = matches!(about, About::Edited);
         file.hear(about, || program.keep_alive());
         let now = file.path().map(Path::to_owned);
+        let is_other = std::mem::take(&mut file.has_other_colors);
         let is_done = file.closes && !file.is_unsaved();
         if now != before {
             // A save under another name went wrong, and it has its old one again.
@@ -412,6 +451,17 @@ impl Foresheet {
         if is_marked {
             self.show_again(program, id)?;
         }
+        if let (Some((tab, _, ui)), Some(file)) = (self.at(program, id), self.files.get(&id)) {
+            if is_marked {
+                tab.pane.set_marks(ui, file)?;
+            }
+            if is_other {
+                tab.pane.restyle(ui)?;
+            }
+            if is_edited {
+                tab.pane.see(ui, file)?;
+            }
+        }
         self.tell(program, id)
     }
 
@@ -420,11 +470,10 @@ impl Foresheet {
         match what {
             Do::Edited => return self.heard(program, id, About::Edited),
             Do::Moved => {
-                if let (Some((tab, _, ui)), Some(file)) =
-                    (self.at(program, id), self.files.get(&id))
-                {
-                    tab.pane.tell_place(ui, file)?;
+                if let Some((tab, _, ui)) = self.at(program, id) {
+                    tab.pane.tell_place(ui)?;
                 }
+                self.see(program, id)?;
             }
             Do::Act(button) => return self.press(program, id, button),
             Do::Menu => self.open_menu(program, id)?,
@@ -470,13 +519,41 @@ impl Foresheet {
                     ui.focus(tab.pane.editor)?;
                 }
             }
-            Do::Wrap => {
-                self.look.wraps = !self.look.wraps;
-                self.set_look(program)?;
+            Do::Scrolled => self.see(program, id)?,
+            Do::Look(look) => self.look(program, id, look)?,
+            Do::Fact(fact) => {
+                if let (Some((tab, _, ui)), Some(file)) =
+                    (self.at(program, id), self.files.get(&id))
+                {
+                    tab.pane.open_fact(ui, file, fact)?;
+                }
             }
-            Do::Numbers => {
-                self.look.numbers = !self.look.numbers;
-                self.set_look(program)?;
+            Do::Language(language) => {
+                if let (Some((tab, _, ui)), Some(file)) =
+                    (self.at(program, id), self.files.get(&id))
+                {
+                    file.set_language(language);
+                    tab.pane.restyle(ui)?;
+                }
+                self.see(program, id)?;
+                return self.tell(program, id);
+            }
+            Do::ReadAs(encoding) => {
+                if let Some(file) = self.files.get_mut(&id) {
+                    file.read_as(Some(encoding));
+                }
+            }
+            Do::SaveAsEncoding(encoding) => {
+                if let Some(file) = self.files.get_mut(&id) {
+                    file.set_encoding(encoding);
+                }
+                return self.tell(program, id);
+            }
+            Do::Ends(ends) => {
+                if let Some(file) = self.files.get_mut(&id) {
+                    file.set_line_ends(ends);
+                }
+                return self.heard(program, id, About::Edited);
             }
         }
         Ok(())
@@ -567,6 +644,7 @@ impl Foresheet {
         let changes = file.changed.changes();
         let line = ui.view(tab.pane.editor)?.line_and_column().0;
         let number = match which {
+            Which::Number(number) => Some(number),
             Which::Here => {
                 let here = changes.iter().position(|change| at(change).contains(&line));
                 here.or_else(|| beside(&changes, line, true))
@@ -574,7 +652,7 @@ impl Foresheet {
             Which::Last => beside(&changes, line, false),
             Which::Next => beside(&changes, line, true),
         };
-        let is_wanted = which == Which::Here;
+        let is_wanted = matches!(which, Which::Here | Which::Number(_));
         if let Some(number) = number {
             tab.pane.show_change(ui, file, number, is_wanted)?;
         }
@@ -594,16 +672,92 @@ impl Foresheet {
         tab.pane.open_menu(ui, file, &self.look, Some(window))
     }
 
-    /// Shows all texts as is wanted now, and remembers that.
-    fn set_look(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
-        self.look.keep();
-        for tab in &mut self.tabs {
+    /// The lines that are seen get their colours first.
+    fn see(&self, program: &mut Program<Message>, id: FileId) -> Result<(), UiError> {
+        if let (Some((tab, _, ui)), Some(file)) = (self.at(program, id), self.files.get(&id)) {
+            tab.pane.see(ui, file)?;
+        }
+        Ok(())
+    }
+
+    /// Shows all texts in another way.
+    fn look(
+        &mut self,
+        program: &mut Program<Message>,
+        id: FileId,
+        what: Look,
+    ) -> Result<(), UiError> {
+        // So many percent at a time.
+        const STEP: u16 = 10;
+        let look = &mut self.look;
+        let size = match what {
+            Look::Larger => look.size.saturating_add(STEP),
+            Look::Smaller => look.size.saturating_sub(STEP),
+            Look::AsLargeAsOthers => 100,
+            Look::Wrap => {
+                look.wraps = !look.wraps;
+                look.size
+            }
+            Look::Numbers => {
+                look.numbers = !look.numbers;
+                look.size
+            }
+            Look::Background(color) => {
+                look.background = color;
+                look.size
+            }
+            Look::AskForBackground => return self.ask_for_background(program, id),
+        };
+        look.size = size.clamp(*SIZES.start(), *SIZES.end());
+        self.set_look(program, true)
+    }
+
+    /// Asks for a colour. What is typed is seen at once.
+    fn ask_for_background(
+        &mut self,
+        program: &mut Program<Message>,
+        id: FileId,
+    ) -> Result<(), UiError> {
+        let Some(window) = self.tab_of(id).map(|tab| tab.window) else { return Ok(()) };
+        let before = self.look.background;
+        let now = write_color(theme(before).view);
+        let window = Window::new("Background").follows(window).modal();
+        let opened = program.open(window.on_closed(Message::BackgroundClosed), |ui| {
+            let row = ui.add(ui.root(), Row::new())?;
+            ui.add(row, Label::new("Colour, such as #1e1e1e"))?;
+            let entry = Entry::new().value(&now).columns(10);
+            let entry = entry.on_change(|text| Message::Background(text.to_owned()));
+            let entry = ui.add_expanding(row, entry.on_submit(Message::KeepBackground))?;
+            let row = ui.add(ui.root(), Row::new())?;
+            ui.add_expanding(row, Label::default())?;
+            ui.add(row, Button::new("Cancel", Message::Nothing).closes())?;
+            ui.add(row, Button::new("Use It", Message::KeepBackground))?;
+            ui.focus(entry)
+        })?;
+        self.asks_background = opened.map(|(window, ())| (window, before));
+        Ok(())
+    }
+
+    /// Shows all texts as is wanted now, and remembers that if it is to stay.
+    fn set_look(&mut self, program: &mut Program<Message>, stays: bool) -> Result<(), UiError> {
+        if stays {
+            self.look.keep();
+        }
+        for &window in self.windows.keys() {
+            if let Some(ui) = program.window(window) {
+                ui.set_theme(theme(self.look.background));
+            }
+        }
+        for tab in &self.tabs {
             let (Some(ui), Some(file)) =
                 (program.window(tab.window), self.files.get(&tab.pane.file))
             else {
                 continue;
             };
             tab.pane.set_look(ui, file, &self.look)?;
+        }
+        if !stays {
+            return Ok(());
         }
         for window in self.windows.keys().copied().collect::<Vec<_>>() {
             if let Some(id) = self.seen_in(program, window)
@@ -938,7 +1092,7 @@ impl Foresheet {
         let (window, before) = if let Some(known) = known {
             known
         } else {
-            let (window, frame) = Frame::open(program)?;
+            let (window, frame) = Frame::open(program, &self.look)?;
             self.windows.insert(window, frame);
             (window, usize::MAX)
         };
@@ -946,6 +1100,7 @@ impl Foresheet {
         let ui = program.window(window).ok_or(UiError::Gone)?;
         let file = self.files.get(&id).ok_or(UiError::Gone)?;
         let tab = frame.add(ui, window, file, &self.look, (before, at))?;
+        tab.pane.set_marks(ui, file)?;
         let number = tab.id;
         ui.select_tab(frame.bar, number)?;
         self.tabs.push(tab);

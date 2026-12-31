@@ -2,8 +2,7 @@
 
 Status: **approved by the owner, 2026-12-30** (draft 3, after a red team of four: section 15). M0 is done but for paranoid-ui's word on section 10 and the
 trial of the keys. Of M1 there are one program for all commands, tabs, editing, saving,
-what other programs write, closing with a question, recovery, finding. Still missing: text size, encodings and line ends to
-choose, tabs or spaces, dropping a file in, and what section 5 marks so.
+what other programs write, closing with a question, recovery, finding. Still missing: tabs or spaces and dropping a file in, which wait for the toolkit, and what section 5 marks so.
 
 A text editor for Linux (X11), in Rust. It replaces Mousepad for small, quick edits, shows what changed in git
 as VS Code does, and has Sublime Text's many carets.
@@ -185,15 +184,12 @@ beside the scrollbar (owner). The shapes differ, so colour is not the only sign.
 
 **Built** (2026-12-30), but for these:
 
-- **There are no marks yet.** They wait for the editor to have them (owner, 2026-12-30; section 10, 8). Strips of our own beside the text were built and taken out
-  again: they worked around the toolkit, and were not exact where lines are wrapped (e4bb971 has them). Until then the status bar says how many changes there are.
 - The old text is shown below the document and not in it (section 10, 9), without the words that changed.
 - That only the line ends or the encoding differ is not said.
-- If the system has no `inotify` left, commits are noticed only when a file is opened: the toolkit does not tell when a window gets the keyboard.
 - `reftable/` is followed, and not tested.
 
 A comparison belongs to the text and the commit that it was made of. The old text is put back only into that very text, or lines typed meanwhile could be replaced (test).
-Measured while the strips were there, by `foresheet-probe` under Xvfb and xfwm4 with a file of 20,000 lines, in git and not (cloud machine, Intel(R) Xeon(R) Processor @ 2.30GHz, 4 cores, nothing else of ours running; its load was not
+Measured with strips of our own in the place of the editor's marks (e4bb971), by `foresheet-probe` under Xvfb and xfwm4 with a file of 20,000 lines, in git and not (cloud machine, Intel(R) Xeon(R) Processor @ 2.30GHz, 4 cores, nothing else of ours running; its load was not
 noted). To open, 15 times each: median 43.6 and 43.5 ms, p95 50.5 and 50.5. A key, 40 times each: median 25.6 and 25.6 ms, p95 26.7 and 26.8.
 
 ### What is shown for which file
@@ -245,7 +241,7 @@ The gate has a repository with a trap for each of these, one for each way git ca
 
 ### Commits made elsewhere
 
-Folders are watched, since git replaces files: `HEAD`, its log, the branch's own reference, the packed ones, `reftable/`, and the attributes. With logs
+Looked at again when a window gets the keyboard. Folders are watched, since git replaces files: `HEAD`, its log, the branch's own reference, the packed ones, `reftable/`, and the attributes. With logs
 switched off only the branch's reference changes; with `reftable` only that folder does (tried).
 Worktrees and submodules are tests.
 
@@ -286,11 +282,20 @@ Moving 10,000 carets up or down lays out as many lines, some 20 to 30 ms. That h
 
 ## 8. Colours for code
 
-- **Grammars** are those that Galley ships, by `syntect`. Whether that becomes a crate for both is asked of its session.
-- **On a thread, after the first frame,** and stopped when the text changes or the tab closes.
-- `syntect` took 1 s for 0.35 MB of Rust, and 500 to 800 bytes for each line's state (tried). So: a state is kept for every 64th line, **files
-  over 1 MB stay plain,** as do lines over 4 KiB, and Galley's limit on time holds here too.
-- Far down, as with `FILE:LINE`, colours begin with a guess and are put right when the thread gets there.
+**Built** (2026-12-31), in `crates/colors` and the app's `colors.rs` and `look.rs`.
+
+- **Grammars** are those that Galley ships, by `syntect`: bat's, without those whose licences do not allow it, and one of our own for INI. A copy of Galley's build script and list of licences; a crate for both would be better.
+- **A thread for each file reads** as far as the text was seen, and 400 lines more. If one goes far down, what is seen is read first as if the text began there, and put right later.
+- **After a key** it goes back to the state before the line, which is kept for every 32nd, and stops as soon as a state is what it was. That was wrong in four ways, one after the other, which a property test found (whatever is
+  changed and however little is read in between, it is as if the text had been read anew). Now states from before a change and those from after it are in two maps and cannot be taken for each other (Eliminate).
+- **The table of colours goes along with each change at once,** when the editor asks for a line's looks. So nothing flickers until the thread has read again.
+- **Limits:** a text over 4 MB is plain, and so is a line over 4 KiB. A grammar that takes far longer than others is given up, and the tip at the language says so.
+- **Tried** with `crates/colors/examples/read.rs` on the 2,200 files of ten of the owner's repositories that have a language, 22 MB: none failed. Rust takes 2.2 ms for a KiB, TypeScript 10, and the slowest line of all 101 ms.
+- **Measured** by `foresheet-probe` under Xvfb and xfwm4, a file of 105 KiB as Rust and as plain text (cloud machine, 4 cores, load 0.9). Until it looks as at rest, colours and all, 15 times each: median 77.7 and 44.9 ms, p95 94.4 and
+  50.3; the text without colours is there as early as in the plain one. A key, 40 times each: median 25.1 and 25.3 ms, p95 25.9 and 26.1.
+
+**The background** is the user's to choose (owner, 2026-12-31), for texts alone: the window stays as in all programs. All other colours follow from it: letters and code have a contrast of 4.5 to it, marks 3 (WCAG 2, AA; a test goes through 1,536
+grounds). There is one colour for light grounds and one for dark for each kind of thing, and it is moved to black or white until it can be read.
 
 ## 9. What Mousepad has
 
@@ -346,6 +351,7 @@ From the standard's Rust starter: exact pins, offline gate in a container, plant
 | `app` | windows, tabs, keys, messages, the session file |
 | `changes` | the difference between two texts. No files, no git. Fuzzed |
 | `git` | the only one that starts git |
+| `colors` | what the parts of a program's text are, by grammars. No thread, no window |
 | `instance` | the command's side, the lock, the socket and its messages. Fuzzed |
 | `colours` | grammars, on a thread |
 | `probe` | measures editors from outside. Given to nobody |
@@ -361,9 +367,9 @@ Each from M1 on ends with a program that can be used.
 |---|---|---|
 | M0, done but for the keys | Repository and gate. Sublime, Mousepad and our keys tried on the owner's desktop. Section 10 agreed. A program that opens one file, for goal 2 | the targets are replaced by measured ones |
 | M1 | **Replaces Mousepad:** sections 4, 5 and 9, with `changes` and `instance` | goals 1 and 2, goal 3 for one caret up to 64 MB; and the owner has used it for a week and does not go back |
-| M2, begun: all but the marks, see "Built" in section 6 | Git markers | goal 4, and every line of the table in section 6 has a test |
+| M2, usable, see "Built" in section 6 | Git markers | goal 4, and every line of the table in section 6 has a test |
 | M3 | Many carets | goal 3 for many carets, and every rule in section 7 has a test |
-| M4 | Colours | goals 2 and 3 still met |
+| M4, done but for the time to open with colours | Colours | goals 2 and 3 still met |
 | M5 | Large files | goals 3 and 5; 1 GB opened, edited and saved exactly |
 
 ## 13. Risks

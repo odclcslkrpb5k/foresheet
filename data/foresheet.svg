@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Foresheet's logo: a foresail that is a sheet of paper with lines on it, one of them in colour, and the rope at its corner, which is the foresheet.
+       Original artwork for this project, MIT licensed with it. -->
+  <rect x="12" y="12" width="232" height="232" rx="48" fill="#2b303b"/>
+  <!-- The sail. -->
+  <path d="M176 36 Q150 122 64 180 L176 196 Z" fill="#f7f1e3"/>
+  <!-- What is written on it. -->
+  <path d="M148 104 H164 M132 126 H164 M112 148 H164 M90 170 H164" stroke="#5f656d" stroke-width="9" stroke-linecap="round"/>
+  <path d="M112 148 H164" stroke="#3f9a58" stroke-width="9" stroke-linecap="round"/>
+  <!-- The sheet, made fast. -->
+  <path d="M176 196 Q196 200 206 222" fill="none" stroke="#c9803c" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="176" cy="196" r="8" fill="#c9803c"/>
+</svg>

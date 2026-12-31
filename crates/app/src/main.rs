@@ -4,8 +4,10 @@
 //! a place where they could meet, it is that program itself.
 
 mod changed;
+mod colors;
 mod command;
 mod file;
+mod look;
 mod pane;
 mod program;
 mod remembered;
@@ -28,7 +30,8 @@ usage: foresheet [--new-window] [--wait] [--] [FILE[:LINE[:COLUMN]]...]
                  ended otherwise. For programs that have a text edited, as git
   --alone        in a program of its own, which others do not share
   --until-shown  alone, and ends once the text is on the screen, and prints when each step until then
-                 was done: the time of day in microseconds since 1970, and the step";
+                 was done: the time of day in microseconds since 1970, and the step
+  --notices      prints the licences of the grammars that colour code";
 
 pub(crate) type Failure = Box<dyn std::error::Error>;
 
@@ -87,6 +90,9 @@ fn main() -> ExitCode {
         program::listen()
     } else if words.next_if(|word| word == "--help").is_some() {
         drop(writeln!(io::stdout(), "{USAGE}"));
+        Ok(())
+    } else if words.next_if(|word| word == "--notices").is_some() {
+        drop(writeln!(io::stdout(), "{}", foresheet_colors::NOTICES));
         Ok(())
     } else if let Some(line) = Line::read(words) {
         command::run(&line, steps)

@@ -1,0 +1,127 @@
+//! Makes the set of grammars: two-face's, which are bat's, without those in `grammars-excluded.txt`, whose licences do not allow to ship them, and with our
+//! own in `grammars/`. After Galley's, by the same owner, which has the review of the licences.
+//!
+//! In a set that is built, grammars refer to parts of others by number, so leaving some out gives other numbers to all that come after. A
+//! reference to one that is left out goes to a stand-in (`STAND_INS`, or plain text). A test compares every grammar with two-face's.
+
+#![expect(
+    clippy::expect_used,
+    reason = "a build script fails the build by panicking, with the reason"
+)]
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use syntect::parsing::{SyntaxDefinition, SyntaxSetBuilder};
+
+/// Grammars left out that others embed, and what they get instead.
+const STAND_INS: [(&str, &str); 1] = [("Less", "CSS")];
+const FALLBACK: &str = "Plain Text";
+
+fn main() {
+    println!("cargo::rerun-if-changed=grammars-excluded.txt");
+    println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-changed=grammars");
+    let excluded: Vec<&str> = include_str!("grammars-excluded.txt")
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+        .filter_map(|line| line.split('\t').next())
+        .collect();
+    let set = two_face::syntax::extra_newlines();
+    let names: Vec<String> = set.syntaxes().iter().map(|s| s.name.clone()).collect();
+    for name in &excluded {
+        assert!(names.iter().any(|n| n == name), "excluded grammar not in two-face: {name}");
+    }
+    // Each grammar's index in the new set, if kept.
+    let mut numbers = 0..;
+    let index: Vec<Option<usize>> = names
+        .iter()
+        .map(|name| if excluded.contains(&name.as_str()) { None } else { numbers.next() })
+        .collect();
+    let definitions = set.into_builder().syntaxes().to_vec();
+    // A stand-in's main context: contexts are numbered in name order within a grammar.
+    let main_of = |name: &str| -> (usize, usize) {
+        let old = names.iter().position(|n| n == name).expect("stand-in grammar");
+        let definition = definitions.get(old).expect("its definition");
+        let mut contexts: Vec<&String> = definition.contexts.keys().collect();
+        contexts.sort();
+        let main = contexts.iter().position(|c| *c == "main").expect("a main context");
+        (index.get(old).copied().flatten().expect("stand-in kept"), main)
+    };
+    let stand_ins: HashMap<usize, (usize, usize)> = names
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| excluded.contains(&name.as_str()))
+        .map(|(old, name)| {
+            let to = STAND_INS.iter().find(|(from, _)| from == name).map_or(FALLBACK, |(_, to)| to);
+            (old, main_of(to))
+        })
+        .collect();
+    let mut builder = SyntaxSetBuilder::new();
+    for (old, definition) in definitions.iter().enumerate() {
+        if index.get(old).copied().flatten().is_none() {
+            continue;
+        }
+        let mut value = serde_json::to_value(definition).expect("a definition serializes");
+        renumber(&mut value, &index, &stand_ins);
+        builder.add(serde_json::from_value::<SyntaxDefinition>(value).expect("and back"));
+    }
+    let ini = include_str!("grammars/ini.sublime-syntax");
+    builder.add(SyntaxDefinition::load_from_str(ini, true, None).expect("our own grammar"));
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+    syntect::dumps::dump_to_uncompressed_file(&builder.build(), out.join("syntaxes.packdump"))
+        .expect("the set is written");
+    // What the licences of those that are kept say, to be given along: `NOTICES`.
+    std::fs::write(
+        out.join("grammar-notices.md"),
+        format!(
+            "{}\n{}",
+            two_face::acknowledgement::listing().to_md(),
+            include_str!("grammar-notices-extra.md")
+        ),
+    )
+    .expect("the notices are written");
+}
+
+/// Renumbers every context reference (`{syntax_index, context_index}`) in `value`: to the
+/// grammar's new index, or to the stand-in for a grammar left out.
+fn renumber(
+    value: &mut serde_json::Value,
+    index: &[Option<usize>],
+    stand_ins: &HashMap<usize, (usize, usize)>,
+) {
+    match value {
+        serde_json::Value::Object(object) => {
+            let is_id = object.len() == 2
+                && object.contains_key("syntax_index")
+                && object.contains_key("context_index");
+            if !is_id {
+                for item in object.values_mut() {
+                    renumber(item, index, stand_ins);
+                }
+                return;
+            }
+            let old = object
+                .get("syntax_index")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|old| usize::try_from(old).ok())
+                .expect("an index");
+            if let Some(new) = index.get(old).copied().flatten() {
+                object.insert("syntax_index".to_owned(), new.into());
+            } else {
+                let (syntax, context) = stand_ins.get(&old).copied().expect("a stand-in");
+                object.insert("syntax_index".to_owned(), syntax.into());
+                object.insert("context_index".to_owned(), context.into());
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                renumber(item, index, stand_ins);
+            }
+        }
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::String(_) => {}
+    }
+}

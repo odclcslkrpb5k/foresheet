@@ -2,6 +2,7 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
@@ -17,6 +18,7 @@ use paranoid_ui_document::{
 };
 
 use crate::changed::{Changed, Marks};
+use crate::colors::{self, Colors, Language};
 use crate::program::Message;
 
 /// The longest file, in bytes: what the toolkit's editor takes. It leaves out what is beyond, so we refuse.
@@ -24,10 +26,6 @@ pub(crate) const MOST: usize = 64 << 20;
 
 /// The mark of a step that brought in what another program wrote.
 const THEIRS: u64 = 1;
-
-/// The longest line, in bytes, for which the caret's place is told. Counting its column goes through all that is before it, at each move: 344 ms in the middle of
-/// 100 MB in one line.
-const COUNTED: usize = 1 << 18;
 
 /// How long a comparison may take before the whole text between the first and the last difference is taken as one.
 const TO_COMPARE: Duration = Duration::from_secs(1);
@@ -63,11 +61,14 @@ pub(crate) enum About {
     Known(Arc<Known>),
     /// How it differs from that.
     Marked(Marks),
+    /// What its parts are.
+    Colors(Arc<colors::News>),
 }
 
 /// How a save went.
 pub(crate) struct Done {
     version: Version,
+    encoding: Encoding,
     result: Result<Saved, SaveError>,
     /// What the file has, if that was not what the text was made from.
     theirs: Option<Arc<FileText>>,
@@ -177,7 +178,6 @@ pub(crate) struct Loaded {
     is_guess: bool,
     over: Over,
     copy: TextCopy,
-    has_long_line: bool,
     /// What was not saved the last time, and is again.
     kept: Option<(Kept, Recovery)>,
     watch: Option<Watch>,
@@ -222,7 +222,6 @@ impl Loaded {
             document,
             encoding,
             is_guess,
-            has_long_line: lines(plain).iter().any(|line| line.len() > COUNTED),
             copy: TextCopy::new(plain),
             over: text.map_or(Over::Nothing, |text| Over::Version(text.version)),
             kept: None,
@@ -275,12 +274,12 @@ enum Saving {
 pub(crate) struct File {
     pub(crate) id: FileId,
     pub(crate) text: EditorText,
-    /// One that was there when it was opened.
-    pub(crate) has_long_line: bool,
     document: Option<Document>,
     /// What it is called while it has no name.
     number: usize,
     encoding: Encoding,
+    /// The one that the file on the disk has.
+    saved_encoding: Encoding,
     is_guess: bool,
     /// What the next save replaces.
     over: Over,
@@ -297,6 +296,9 @@ pub(crate) struct File {
     proxy: Proxy<Message>,
     /// What of it is not in the last commit.
     pub(crate) changed: Changed,
+    pub(crate) colors: Rc<Colors>,
+    /// They are to be drawn anew.
+    pub(crate) has_other_colors: bool,
     watch: Option<Watch>,
     /// Commands that wait until it is closed.
     pub(crate) waiting: Vec<Arc<Reply>>,
@@ -304,15 +306,16 @@ pub(crate) struct File {
 
 impl File {
     pub(crate) fn new(loaded: Loaded, number: usize, proxy: Proxy<Message>) -> Self {
-        let Loaded { id, document, encoding, is_guess, over, copy, has_long_line, kept, watch } =
-            loaded;
+        let Loaded { id, document, encoding, is_guess, over, copy, kept, watch } = loaded;
+        let text = EditorText::from_copy(copy);
+        let colors = Rc::new(Colors::new(id, &text, proxy.clone()));
         let mut file = Self {
             id,
-            text: EditorText::from_copy(copy),
-            has_long_line,
+            text,
             document,
             number,
             encoding,
+            saved_encoding: encoding,
             is_guess,
             over,
             before: None,
@@ -324,6 +327,8 @@ impl File {
             no_recovery: None,
             proxy,
             changed: Changed::default(),
+            colors,
+            has_other_colors: false,
             watch,
             waiting: Vec::new(),
         };
@@ -338,6 +343,7 @@ impl File {
             file.keep_safe();
         }
         file.ask_git();
+        file.set_language(Language::Found);
         file
     }
 
@@ -390,11 +396,34 @@ impl File {
 
     /// Whether closing it would lose something. A new file that nobody has typed in is none.
     pub(crate) fn is_unsaved(&self) -> bool {
-        self.text.is_changed() || self.disk == Disk::Gone
+        // Without a name there is nothing on a disk that could have another encoding.
+        let is_other = self.encoding != self.saved_encoding && self.document.is_some();
+        self.text.is_changed() || is_other || self.disk == Disk::Gone
     }
 
-    /// The encoding, with a question mark where it was guessed.
-    pub(crate) fn encoding(&self) -> String {
+    /// The encoding that it is saved in, and whether it was guessed.
+    pub(crate) const fn encoding(&self) -> (Encoding, bool) {
+        (self.encoding, self.is_guess)
+    }
+
+    /// The next save writes it so.
+    pub(crate) fn set_encoding(&mut self, encoding: Encoding) {
+        (self.encoding, self.is_guess) = (encoding, false);
+        self.keep_safe();
+    }
+
+    /// All its lines end so from now on. That is a step to undo.
+    pub(crate) fn set_line_ends(&mut self, ends: LineEnds) {
+        // No place is always in order.
+        self.text.change(Vec::new(), Some(ends), None).unwrap_or(());
+    }
+
+    pub(crate) fn set_language(&self, language: Language) {
+        self.colors.start(language, self.path());
+    }
+
+    /// The encoding in words, with a question mark where it was guessed.
+    pub(crate) fn encoding_name(&self) -> String {
         format!("{}{}", self.encoding, if self.is_guess { "?" } else { "" })
     }
 
@@ -439,7 +468,12 @@ impl File {
                 }
                 return;
             }
+            About::Colors(news) => {
+                self.has_other_colors |= self.colors.hear(&news);
+                return;
+            }
             About::Edited => {
+                self.colors.follow();
                 self.compare_with_git();
                 if self.text.undone() == Some(THEIRS) {
                     self.disk = Disk::HasLater;
@@ -476,6 +510,7 @@ impl File {
         }
         if self.text.number() != number {
             // Theirs was taken.
+            self.colors.follow();
             self.compare_with_git();
         }
     }
@@ -574,10 +609,15 @@ impl File {
 
     /// Reads it again, whatever is here. That is a step to undo.
     pub(crate) fn reload(&mut self) {
+        self.read_as(None);
+    }
+
+    /// The same, as if it were in this encoding.
+    pub(crate) fn read_as(&mut self, encoding: Option<Encoding>) {
         let Some(document) = self.document.clone() else { return };
         let (id, proxy) = (self.id, self.proxy.clone());
         let read = move || {
-            let read = Arc::new(document.read(None));
+            let read = Arc::new(document.read(encoding));
             drop(proxy.send(Message::File(id, About::Reloaded(read))));
         };
         if let Err(why) = thread::Builder::new().name("read".into()).spawn(read) {
@@ -607,7 +647,7 @@ impl File {
                 let result = document.save(&copy.to_string(), encoding, over);
                 let is_other = matches!(result, Err(SaveError::Changed | SaveError::Exists));
                 let theirs = if is_other { document.read(None).ok().map(Arc::new) } else { None };
-                About::Saved(Arc::new(Done { version: copy.version(), result, theirs }))
+                About::Saved(Arc::new(Done { version: copy.version(), encoding, result, theirs }))
             };
             drop(proxy.send(Message::File(id, about)));
             drop(keep);
@@ -633,10 +673,12 @@ impl File {
         match &done.result {
             Ok(saved) => {
                 if self.before.take().is_some() {
-                    // Under its new name git may know it, or not.
+                    // Under its new name git may know it, or not, and it may be in another language.
                     self.ask_git();
+                    self.set_language(self.colors.language());
                 }
                 self.over = Over::Version(saved.version);
+                self.saved_encoding = done.encoding;
                 self.text.saved(done.version);
                 (self.disk, self.notice) = (Disk::HasIt, None);
                 self.keep_safe();
@@ -738,6 +780,7 @@ impl File {
         }
         self.text.saved(self.text.version());
         (self.encoding, self.is_guess) = (theirs.encoding, theirs.is_guess);
+        self.saved_encoding = theirs.encoding;
         self.over = Over::Version(theirs.version);
         (self.disk, self.notice) = (Disk::HasIt, None);
         self.keep_safe();
@@ -785,6 +828,7 @@ impl File {
             }
         }
         if self.text.number() != number {
+            self.colors.follow();
             self.compare_with_git();
         }
     }
@@ -833,6 +877,18 @@ pub(crate) type Paths = Vec<(FileId, PathBuf)>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_ends_are_a_step_to_undo() {
+        let text = EditorText::new("a\n");
+        text.change(Vec::new(), Some(LineEnds::Dos), None).unwrap();
+        assert!(text.is_changed());
+        text.saved(text.version());
+        let mut editor = paranoid_ui::Editor::<()>::showing(&text);
+        drop(editor.undo());
+        assert_eq!(text.copy().to_string(), "a\n");
+        assert!(text.is_changed());
+    }
 
     #[test]
     fn edits_lead_from_one_text_to_the_other() {

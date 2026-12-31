@@ -6,6 +6,7 @@ use paranoid_ui::{
 };
 
 use crate::file::File;
+use crate::look::theme;
 use crate::pane::{self, Around, Pane};
 use crate::program::Message;
 use crate::remembered::Remembered;
@@ -29,11 +30,16 @@ pub(crate) struct Tab {
 }
 
 impl Frame {
-    pub(crate) fn open(program: &mut Program<Message>) -> Result<(WindowId, Self), UiError> {
+    pub(crate) fn open(
+        program: &mut Program<Message>,
+        look: &Remembered,
+    ) -> Result<(WindowId, Self), UiError> {
         let window = Window::new("Foresheet").size(SIZE);
         let window =
             window.on_close(Message::Around(Around::CloseWindow)).on_closed(Message::WindowClosed);
+        let window = window.on_focused(Message::Focused);
         let opened = program.open(window, |ui| {
+            ui.set_theme(theme(look.background));
             ui.on_frame(|news| match news {
                 FrameNews::Sent { .. } => Some(Message::Sent),
                 FrameNews::Read { .. } => Some(Message::Shown),

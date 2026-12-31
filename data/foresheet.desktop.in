@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Name=Foresheet
+GenericName=Text Editor
+Comment=Edit text quickly, and see what changed since the last commit
+Icon=foresheet
+StartupWMClass=foresheet
+TryExec=@BIN@
+Exec=@BIN@ %F
+Terminal=false
+StartupNotify=true
+Categories=Utility;TextEditor;
+Keywords=text;editor;notepad;code;
+MimeType=text/plain;application/x-zerosize;text/markdown;text/x-log;text/csv;text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;text/x-python;text/x-python3;text/rust;text/x-makefile;text/x-cmake;text/x-patch;text/css;text/javascript;application/javascript;application/typescript;application/json;application/toml;application/yaml;application/x-yaml;application/xml;application/x-shellscript;application/x-desktop;application/sql;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=@BIN@ --new-window

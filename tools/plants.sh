@@ -54,7 +54,7 @@ plant_two_programs() { sed -i 's/match lock.try_lock() {/match lock.try_lock_sha
 plant_others_can_write() { sed -i 's/& 0o022 == 0/\& 0o400 != 0/' crates/instance/src/place.rs; }
 plant_saved_over_theirs() { sed -i 's/let result = document.save(&copy.to_string(), encoding, over);/let over = if over == Over::Nothing { over } else { Over::Whatever };\n                &/' crates/app/src/file.rs; }
 plant_closed_without_asking() { sed -i 's/^        if unsaved.is_empty() {/        if unsaved.len() < 9 {/' "$program"; }
-plant_gone_is_no_loss() { sed -i 's/self.text.is_changed() || self.disk == Disk::Gone/self.text.is_changed()/' crates/app/src/file.rs; }
+plant_gone_is_no_loss() { sed -i 's/self.text.is_changed() || is_other || self.disk == Disk::Gone/self.text.is_changed() || is_other/' crates/app/src/file.rs; }
 plant_going_back_saves() { sed -i 's/^        if self.disk == Disk::HasLater {/        if self.closes \&\& self.disk == Disk::HasLater {/' crates/app/src/file.rs; }
 plant_line_ends_of_before() { sed -i 's/^\( *\)let compared = Compared {/\1let ends = if edits.is_some() { copy.line_ends() } else { ends };\n&/' crates/app/src/file.rs; }
 plant_no_recovery_copy() { sed -i 's/^            recovery.changed();/            recovery.clear();/' crates/app/src/file.rs; }
@@ -69,5 +69,13 @@ plant_git_fetches() { sed -i '/GIT_NO_LAZY_FETCH/d; /GIT_ALLOW_PROTOCOL/d' crate
 plant_git_filter_ignored() { sed -i 's/b"unspecified" | b"unset"/b"unspecified" | b"unset" | b"trap"/' crates/git/src/lib.rs; }
 plant_git_waited_for() { sed -i 's/^const PATIENCE: Duration = Duration::from_secs(2)/const PATIENCE: Duration = Duration::from_secs(12)/' crates/git/src/command.rs; }
 plant_save_taken_for_commit() { sed -i 's/(!folder.is_users || \*is_attributes)/(!folder.is_users || !*is_attributes)/' crates/git/src/follow.rs; }
-plant_put_back_into_another_text() { sed -i 's/(found.number == text.number())/(found.number <= text.number())/' crates/app/src/changed.rs; }
-plant_commit_not_heard() { sed -i 's/file\.ask_git();/file.put_back(usize::MAX);/' "$program"; }
+plant_put_back_into_another_text() { sed -i 's/(found.of.number() == text.number())/(found.of.number() <= text.number())/' crates/app/src/changed.rs; }
+plant_commit_not_heard() { sed -i '/^            Message::Git(folders)/,/^            }/s/file\.ask_git();/file.put_back(usize::MAX);/' "$program"; }
+plant_outdated_state_trusted() { sed -i 's/let is_all_read = self.at == self.end;/let is_all_read = self.at <= self.end;/' crates/colors/src/reader.rs; }
+plant_grammar_not_allowed() { sed -i '/^SSH Config\t/d' crates/colors/grammars-excluded.txt; }
+plant_colours_too_faint() { sed -i 's/^const FOR_LETTERS: f64 = 4.5;/const FOR_LETTERS: f64 = 3.0;/' crates/app/src/look.rs; }
+plant_colours_left_behind() { sed -i 's/start: place(token.start), end/start: token.start, end/' crates/app/src/colors.rs; }
+plant_far_lines_wait() { sed -i 's/^const FAR: usize = 400;/const FAR: usize = 4_000_000;/' crates/app/src/colors.rs; }
+plant_marks_not_shown() { sed -i 's/changes.iter().map(|change| mark/changes.iter().skip(99).map(|change| mark/' crates/app/src/pane.rs; }
+plant_keyboard_left_on_button() { sed -i '/^        \/\/ Afterwards the keyboard/,/focus/d' crates/app/src/pane.rs; }
+plant_encoding_not_saved() { sed -i 's/let is_other = self.encoding != self.saved_encoding \&\& self.document.is_some()/let is_other = self.is_guess/' crates/app/src/file.rs; }
