@@ -1,10 +1,13 @@
 //! A window of our own: tabs, and a document in each. Another program's window has none of this, only documents.
 
+use std::sync::Arc;
+
 use paranoid_ui::{
-    Column, EditorPlace, FrameNews, Id, Key, Modifiers, Program, Size, TabBar, TabId, Ui, UiError,
-    Window, WindowId,
+    Accept, Column, EditorPlace, FrameNews, Id, Key, Modifiers, Program, Size, TabBar, TabId, Ui,
+    UiError, Window, WindowId,
 };
 
+use crate::dropped;
 use crate::file::File;
 use crate::look::theme;
 use crate::pane::{self, Around, Pane};
@@ -40,6 +43,9 @@ impl Frame {
         let window = window.on_focused(Message::Focused);
         let opened = program.open(window, |ui| {
             ui.set_theme(theme(look.background));
+            ui.accept_drops_anywhere(Accept::first_of(&[dropped::FORMAT]), |got| {
+                Message::Dropped(Arc::new(got))
+            });
             ui.on_frame(|news| match news {
                 FrameNews::Sent { .. } => Some(Message::Sent),
                 FrameNews::Read { .. } => Some(Message::Shown),

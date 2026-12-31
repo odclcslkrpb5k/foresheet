@@ -17,8 +17,8 @@ foresheet-colors = { path = "crates/colors" }
 foresheet-git = { path = "crates/git" }
 foresheet-instance = { path = "crates/instance" }
 # Windows, the editor, and reading files. Both from one commit.
-paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "90eeaca9a25db6bb899bbd6dca647793ce0666b2" }
-paranoid-ui-document = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "90eeaca9a25db6bb899bbd6dca647793ce0666b2" }
+paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "69ec038dbcb9c7e6d3cc5e9366b8cde3cb442485" }
+paranoid-ui-document = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "69ec038dbcb9c7e6d3cc5e9366b8cde3cb442485" }
 # System calls as safe functions: who is on the other end of a socket, and a session of one's own. The version that paranoid-ui has.
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "event", "fs", "net", "pipe", "process"] }
 # The X protocol, for the probe that measures editors from outside. The version that paranoid-ui has.
@@ -27,7 +27,7 @@ x11rb = { version = "=0.14.0", default-features = false, features = ["xtest"] }
 syntect = { version = "=5.3.0", default-features = false, features = ["parsing", "regex-fancy"] }
 # While building only: the grammars, which are bat's. The version whose licences Galley has reviewed.
 two-face = { version = "=0.5.2", default-features = false, features = ["syntect-fancy"] }
-serde_json = { version = "=1.0.145" }
+serde_json = { version = "=1.0.158" }
 # Tests only: properties of every parser (TS-16).
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 

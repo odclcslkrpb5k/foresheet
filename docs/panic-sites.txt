@@ -10,7 +10,7 @@
 # foresheet-git and the marks (2026-12-30): the same kinds. rustix reads events of `inotify` as the kernel wrote them, and checks their lengths; that is on a thread of its own, and only commits
 # are heard no more if it ends. The old text of a change is joined from pieces of a text that is in memory already.
 # Colours (2026-12-31): the grammars, `syntect` and `fancy-regex` run on a thread for each file, and what goes wrong there costs that file its colours. On the thread of the windows there is the table
-# of colours, in a `RefCell`: nothing is called back while it is borrowed (`Colors::follow`, `hear`, `style`). A `clamp` whose bounds are a start and that plus a length. Counts of lines, and the standard library's
+# of colours, in a `RefCell`: nothing is called back while it is borrowed (`Colors::follow`, `hear`, `style`). Counts of the files in a drop. A `clamp` whose bounds are a start and that plus a length. Counts of lines, and the standard library's
 # own checks in maps, sorting, channels and starting threads. If there is a panic all the same, what is not saved is written when the program is dropped.
 # foresheet-changes (2026-12-30): no memory, and nothing else. It takes some 30 bytes for a line of the texts and 4 MB for the common ones; whoever calls it limits the texts.
 foresheet bin=foresheet: <(foresheet::file::FileId, std::path::PathBuf) as <[_]>::to_vec_in::ConvertVec>::to_vec::<alloc::alloc::Global> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::with_capacity_in)
@@ -1101,11 +1101,13 @@ foresheet bin=foresheet: <foresheet::window::Frame>::open -> core::slice::index:
 foresheet bin=foresheet: <foresheet::window::Frame>::open -> llvm.trap (through <paranoid_ui::program::Program>::open)
 foresheet bin=foresheet: <foresheet::window::Frame>::open::{closure#0} -> alloc::alloc::handle_alloc_error (through <paranoid_ui::tabs::TabBar>::on_arrive)
 foresheet bin=foresheet: <foresheet::window::Frame>::open::{closure#0} -> alloc::alloc::handle_alloc_error (through <paranoid_ui::tabs::TabBar>::on_leave)
+foresheet bin=foresheet: <foresheet::window::Frame>::open::{closure#0} -> alloc::alloc::handle_alloc_error (through <paranoid_ui::ui::Ui>::accept_drops_anywhere)
 foresheet bin=foresheet: <foresheet::window::Frame>::open::{closure#0} -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::add)
 foresheet bin=foresheet: <foresheet::window::Frame>::open::{closure#0} -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::add_expanding)
 foresheet bin=foresheet: <foresheet::window::Frame>::open::{closure#0} -> alloc::raw_vec::handle_error (through <paranoid_ui::ui::Ui>::set_theme)
 foresheet bin=foresheet: <foresheet::window::Frame>::open::{closure#0} -> core::option::unwrap_failed (through <paranoid_ui::ui::Ui>::set_theme)
 foresheet bin=foresheet: <foresheet::window::Frame>::open::{closure#0} -> llvm.trap (through <paranoid_ui::ui::Ui>::set_theme)
+foresheet bin=foresheet: <foresheet::window::Frame>::open::{closure#0}::{closure#0} -> alloc::alloc::handle_alloc_error (through <alloc::sync::Arc>::new)
 foresheet bin=foresheet: <foresheet::window::Frame>::remove -> <alloc::vec::Vec<_, _>>::remove::assert_failed (through <paranoid_ui::ui::Ui>::remove)
 foresheet bin=foresheet: <foresheet::window::Frame>::remove -> <alloc::vec::Vec<_, _>>::remove::assert_failed (through <paranoid_ui::ui::Ui>::remove_tab)
 foresheet bin=foresheet: <foresheet::window::Frame>::remove -> alloc::alloc::handle_alloc_error (through <paranoid_ui::ui::Ui>::remove)
@@ -1576,6 +1578,12 @@ foresheet bin=foresheet: foresheet::command::start -> core::option::unwrap_faile
 foresheet bin=foresheet: foresheet::command::start -> llvm.trap (through core::ptr::drop_glue)
 foresheet bin=foresheet: foresheet::command::target -> alloc::alloc::handle_alloc_error (through <core::result::Result as core::ops::try_trait::FromResidual>::from_residual)
 foresheet bin=foresheet: foresheet::command::target -> alloc::raw_vec::handle_error (through alloc::fmt::format)
+foresheet bin=foresheet: foresheet::dropped::path -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+foresheet bin=foresheet: foresheet::dropped::path -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::with_capacity)
+foresheet bin=foresheet: foresheet::dropped::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+foresheet bin=foresheet: foresheet::dropped::read -> alloc::raw_vec::handle_error (through alloc::fmt::format)
+foresheet bin=foresheet: foresheet::dropped::read -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::filter::Filter as core::iter::traits::iterator::Iterator>::count)
+foresheet bin=foresheet: foresheet::dropped::read -> core::panicking::panic_const::panic_const_sub_overflow (through <core::iter::adapters::filter::Filter as core::iter::traits::iterator::Iterator>::count)
 foresheet bin=foresheet: foresheet::file::edits -> alloc::raw_vec::handle_error (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::collect)
 foresheet bin=foresheet: foresheet::file::edits::{closure#2} -> alloc::raw_vec::handle_error (through <str as alloc::borrow::ToOwned>::to_owned)
 foresheet bin=foresheet: foresheet::file::starts -> alloc::alloc::handle_alloc_error (through <alloc::boxed::Box>::new_uninit)

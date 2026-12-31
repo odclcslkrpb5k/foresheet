@@ -34,6 +34,23 @@ fn files_become_tabs_of_one_program_and_none_is_there_twice() {
 }
 
 #[test]
+fn files_that_are_dropped_open_where_they_are_dropped() {
+    let desk = Desk::new("dropped");
+    fs::write(desk.path("d \u{e9}.txt"), "four\n").unwrap();
+    desk.asks(&["a.txt"]);
+    let first = desk.wait_for(&["/a.txt"]).remove(0);
+    desk.asks(&["--new-window", "b.txt"]);
+    let both = desk.wait_for(&["/a.txt", "/b.txt"]);
+    // The other one was used last.
+    let last = both.iter().find(|one| one.window != first.window).unwrap();
+    desk.focus(last.window);
+    let uri = |name: &str| format!("file://{}\r\n", desk.path(name));
+    desk.drop_on(first.window, "text/uri-list", &(uri("c.txt") + &uri("d%20%C3%A9.txt")));
+    let now = desk.wait_for(&["/d \u{e9}.txt", "/b.txt"]);
+    assert!(now.iter().any(|one| one.window == first.window && one.title.ends_with("\u{e9}.txt")));
+}
+
+#[test]
 fn of_several_that_start_at_once_one_is_the_program() {
     let desk = Desk::new("race");
     let words = [["a.txt"], ["b.txt"], ["c.txt"], ["a.txt"], ["b.txt"], ["c.txt"]];

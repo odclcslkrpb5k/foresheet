@@ -11,14 +11,18 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process};
+use x11rb::CURRENT_TIME;
 use x11rb::connection::Connection as _;
+use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
     AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ClientMessageEvent, ConnectionExt as _,
-    EventMask, ImageFormat, InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT,
-    MapState,
+    CreateWindowAux, EventMask, ImageFormat, InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
+    MOTION_NOTIFY_EVENT, MapState, PropMode, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent,
+    WindowClass,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
 
 /// Far longer than anything here takes, on a loaded machine too.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -213,6 +217,54 @@ impl Desk {
     }
 
     /// Waits until a file has this in it.
+    /// Drops something on a window as a file manager does, by XDND 5.
+    pub(crate) fn drop_on(&self, window: u32, format: &str, text: &str) {
+        let own = self.x.generate_id().unwrap();
+        let (class, look) = (WindowClass::INPUT_ONLY, CreateWindowAux::new());
+        self.x.create_window(0, own, self.root, 0, 0, 1, 1, 0, class, 0, &look).unwrap();
+        let (selection, format) = (self.atom("XdndSelection"), self.atom(format));
+        self.x.set_selection_owner(own, selection, CURRENT_TIME).unwrap();
+        let copy = self.atom("XdndActionCopy");
+        let say = |what: &str, data: [u32; 4]| {
+            let [a, b, c, d] = data;
+            let event = ClientMessageEvent::new(32, window, self.atom(what), [own, a, b, c, d]);
+            self.x.send_event(false, window, EventMask::NO_EVENT, event).unwrap();
+            self.x.flush().unwrap();
+        };
+        // Version 5, and one format.
+        say("XdndEnter", [5 << 24, format, 0, 0]);
+        // Both halves of the place in one number.
+        say("XdndPosition", [0, 0x00c8_00c8, CURRENT_TIME, copy]);
+        let status = self.atom("XdndStatus");
+        let finished = self.atom("XdndFinished");
+        wait_for("the drop to be taken", || {
+            let event = self.x.poll_for_event().unwrap()?;
+            if let Event::SelectionRequest(asks) = event {
+                let (to, place) = (asks.requestor, asks.property);
+                let bytes = text.as_bytes();
+                self.x.change_property8(PropMode::REPLACE, to, place, asks.target, bytes).unwrap();
+                let answer = SelectionNotifyEvent {
+                    response_type: SELECTION_NOTIFY_EVENT,
+                    sequence: 0,
+                    time: asks.time,
+                    requestor: to,
+                    selection,
+                    target: asks.target,
+                    property: place,
+                };
+                self.x.send_event(false, to, EventMask::NO_EVENT, answer).unwrap();
+                self.x.flush().unwrap();
+                return None;
+            }
+            let Event::ClientMessage(answer) = event else { return None };
+            if answer.type_ == status {
+                assert_eq!(answer.data.as_data32()[1] & 1, 1, "it is not wanted");
+                say("XdndDrop", [0, CURRENT_TIME, 0, 0]);
+            }
+            (answer.type_ == finished).then_some(())
+        });
+    }
+
     pub(crate) fn click(&self, at: (i16, i16)) {
         for (kind, detail) in
             [(MOTION_NOTIFY_EVENT, 0), (BUTTON_PRESS_EVENT, 1), (BUTTON_RELEASE_EVENT, 1)]

@@ -6,6 +6,7 @@
 mod changed;
 mod colors;
 mod command;
+mod dropped;
 mod file;
 mod look;
 mod pane;

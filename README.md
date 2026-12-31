@@ -13,7 +13,7 @@ In priority order, it aims for:
 5. **Large files** that stay usable.
 
 **Status: usable, and young.** Tabs that move between windows, find and replace, what other programs write, and what was not saved is there again after a crash. Marks beside the text show what has changed
-since git's last commit, and code has colours in some 200 languages. Still to come: Tab for spaces, files dropped on the text, many carets, files over 64 MB.
+since git's last commit, and code has colours in 170 languages. Still to come: Tab for spaces, many carets, files over 64 MB.
 [The plan](docs/plan.md) has the design, the milestones, and what is open.
 
 It follows the [Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typescript) and is built on
@@ -54,7 +54,7 @@ tools/install
 
 It goes into `~/.local`, with a desktop entry and an icon, and `tools/install --uninstall` takes it away.
 
-A tab can be dragged into another window, or out into one of its own. How texts are shown and which files were open last is in `~/.local/state/foresheet/remembered`.
+Files dropped on a window open in it. A tab can be dragged into another window, or out into one of its own. How texts are shown and which files were open last is in `~/.local/state/foresheet/remembered`.
 
 Files are saved by Ctrl+S only. What is not saved is copied to `~/.local/state/foresheet/recovery` two seconds after the last key, for this user's eyes only, and is removed once it is saved or
 closed. A file that another program changes is read again at once if nothing here is unsaved, as one step to undo; otherwise a bar asks.

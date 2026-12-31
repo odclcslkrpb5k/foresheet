@@ -42,6 +42,7 @@ Deviations (RP-6):
 - `docker compose run --build --rm check`: the gate. The pre-push hook wants its pass for the exact tree, with everything staged or committed.
 - `docker compose run --rm prove-checks`: the planted bugs, all of them; or `... prove-checks prove-checks PLANT...` for some. A new check, or behaviour worth
   protecting, gets one in `tools/plants.txt` and `tools/plants.sh`.
+- `docker compose run --rm supply-chain`: advisories, which the gate cannot see without the network. Before a push that changes `Cargo.lock`.
 - `docker compose run --rm shell CMD`: anything else, with the network.
 - `... shell rust-checks test-floor --record --workspace` after adding tests, and `... shell panic-sites --record` after the gate names a new panic. Remove the panic
   if it can be removed; otherwise read the line, say why, and take its mark away.

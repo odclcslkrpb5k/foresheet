@@ -16,6 +16,7 @@ paranoid-ui.workspace = true
 paranoid-ui-document.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 rustix.workspace = true
 x11rb.workspace = true
 

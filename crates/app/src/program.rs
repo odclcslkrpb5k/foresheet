@@ -14,13 +14,14 @@ use foresheet_git::Follower;
 use foresheet_instance::{Ask, Claim, Home, Knock, Place, Reply, Target, leave_session, serve};
 use paranoid_ui::{
     App, Button, Color, Dialog, Editor, EditorPlace, Entry, FileAnswer, FileDialog, FileEvent,
-    FileRequest, Finding, Id, KeepAlive, Label, Options, Program, Proxy, Row, TabId, UiError,
+    FileRequest, Finding, Got, Id, KeepAlive, Label, Options, Program, Proxy, Row, TabId, UiError,
     Window, WindowId, run,
 };
 use paranoid_ui_document::{Found, recovery_folder};
 
 use crate::Failure;
 use crate::changed::{at, beside};
+use crate::dropped;
 use crate::file::{About, Act, File, FileId, Loaded, MOST, Paths};
 use crate::look::{read_color, theme, write_color};
 use crate::pane::{self, Around, Do, Look, Which, act, go_to};
@@ -52,6 +53,8 @@ pub(crate) enum Message {
     TabOut(TabId),
     /// It was pulled out of another window into this one, before the tab of that number.
     TabCame(TabId, usize),
+    /// Something was dropped on a window.
+    Dropped(Arc<Got>),
     /// The answer to what is to become of these.
     Close(Arc<[FileId]>, Unsaved),
     /// The dialog that asks for a file.
@@ -93,6 +96,8 @@ pub(crate) struct Wanted {
     /// Why others are not among them, a line for each.
     failed: Vec<String>,
     new_window: bool,
+    /// Where the user wants them, or the window that was used last.
+    window: Option<WindowId>,
     /// Who asks, if that is a command.
     command: Option<Command>,
 }
@@ -305,6 +310,10 @@ impl App for Foresheet {
             Message::TabOut(tab) => self.move_tab(program, tab, None)?,
             Message::TabCame(tab, before) => {
                 self.move_tab(program, tab, from.map(|window| (window, before)))?;
+            }
+            Message::Dropped(got) => {
+                let (files, failed) = dropped::read(&got);
+                self.open_paths(files, failed, from);
             }
             Message::Close(files, unsaved) => self.close_all(program, &files, unsaved)?,
             Message::Asked(event) => self.answered(program, event)?,
@@ -586,7 +595,7 @@ impl Foresheet {
             }
             Around::Recent(at) => {
                 let path = self.look.recent.get(at).cloned();
-                self.open_paths(path.into_iter().collect());
+                self.open_paths(path.into_iter().collect(), Vec::new(), Some(window));
             }
             Around::SaveAll => {
                 let unsaved = self.files.values().filter(|file| file.is_unsaved());
@@ -862,7 +871,7 @@ impl Foresheet {
         }
         self.asks = None;
         match (answer, what) {
-            (FileAnswer::Open(paths), AsksFor::Files) => self.open_paths(paths),
+            (FileAnswer::Open(paths), AsksFor::Files) => self.open_paths(paths, Vec::new(), None),
             (FileAnswer::Save { path, replaces }, AsksFor::NameOf(id)) => {
                 let other = self.files.values().find(|file| {
                     file.id != id && file.path().is_some_and(|known| is_same(known, &path))
@@ -898,15 +907,16 @@ impl Foresheet {
         self.ask_for_name(program)
     }
 
-    /// Opens files that the user has chosen here. They are read on a thread.
-    fn open_paths(&self, files: Vec<PathBuf>) {
-        if files.is_empty() {
+    /// Opens files that the user has chosen here. They are read on a thread. `failed` says what is wrong with others.
+    fn open_paths(&self, files: Vec<PathBuf>, failed: Vec<String>, window: Option<WindowId>) {
+        if files.is_empty() && failed.is_empty() {
             return;
         }
         let (paths, proxy) = (Arc::clone(&self.paths), self.proxy.clone());
         let targets = files.into_iter().map(|path| Target { path, place: None }).collect();
+        let wanted = Wanted { failed, window, ..Wanted::default() };
         let open = move || {
-            let wanted = read(Wanted::default(), targets, false, &paths, &proxy);
+            let wanted = read(wanted, targets, false, &paths, &proxy);
             drop(proxy.send(Message::Open(Arc::new(Mutex::new(Some(wanted))))));
         };
         // Without a thread nothing happens, and the user tries again.
@@ -996,8 +1006,10 @@ impl Foresheet {
         program: &mut Program<Message>,
         wanted: Wanted,
     ) -> Result<Option<WindowId>, UiError> {
-        let Wanted { recovered, files, new_window, command, .. } = wanted;
-        let last = self.last_used(program).filter(|_| !new_window);
+        let Wanted { recovered, files, new_window, window, command, .. } = wanted;
+        // It may have been closed meanwhile.
+        let last = window.filter(|window| self.windows.contains_key(window));
+        let last = last.or_else(|| self.last_used(program)).filter(|_| !new_window);
         // A new text that nobody has typed in makes room for a file.
         let blank = last.and_then(|window| self.seen_in(program, window));
         let blank = blank.filter(|id| self.files.get(id).is_some_and(File::is_blank));

@@ -79,3 +79,4 @@ plant_far_lines_wait() { sed -i 's/^const FAR: usize = 400;/const FAR: usize = 4
 plant_marks_not_shown() { sed -i 's/changes.iter().map(|change| mark/changes.iter().skip(99).map(|change| mark/' crates/app/src/pane.rs; }
 plant_keyboard_left_on_button() { sed -i '/^        \/\/ Afterwards the keyboard/,/focus/d' crates/app/src/pane.rs; }
 plant_encoding_not_saved() { sed -i 's/let is_other = self.encoding != self.saved_encoding \&\& self.document.is_some()/let is_other = self.is_guess/' crates/app/src/file.rs; }
+plant_dropped_elsewhere() { sed -i 's/self.open_paths(files, failed, from);/self.open_paths(files, failed, from.filter(|_| false));/' "$program"; }
