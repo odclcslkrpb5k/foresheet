@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use foresheet_changes::{changes, lines};
 use foresheet_git::Known;
 use foresheet_instance::Reply;
-use paranoid_ui::{Edit, EditorText, KeepAlive, LineEnds, Proxy, TextCopy, Version};
+use paranoid_ui::{Edit, EditorText, Indent, KeepAlive, LineEnds, Proxy, TextCopy, Version};
 use paranoid_ui_document::{
     Document, Encoding, FileText, FileVersion, Kept, Left, News, Over, ReadError, Recovery,
     RecoveryNews, SaveError, Saved, Watch, recovery_folder,
@@ -19,6 +19,7 @@ use paranoid_ui_document::{
 
 use crate::changed::{Changed, Marks};
 use crate::colors::{self, Colors, Language};
+use crate::indent;
 use crate::program::Message;
 
 /// The longest file, in bytes: what the toolkit's editor takes. It leaves out what is beyond, so we refuse.
@@ -178,6 +179,8 @@ pub(crate) struct Loaded {
     is_guess: bool,
     over: Over,
     copy: TextCopy,
+    /// What its lines are put in with, if that can be seen.
+    indent: Option<Indent>,
     /// What was not saved the last time, and is again.
     kept: Option<(Kept, Recovery)>,
     watch: Option<Watch>,
@@ -223,6 +226,7 @@ impl Loaded {
             encoding,
             is_guess,
             copy: TextCopy::new(plain),
+            indent: indent::find(plain),
             over: text.map_or(Over::Nothing, |text| Over::Version(text.version)),
             kept: None,
             watch,
@@ -281,6 +285,9 @@ pub(crate) struct File {
     /// The one that the file on the disk has.
     saved_encoding: Encoding,
     is_guess: bool,
+    /// What its lines are put in with: as the user has said, and as is seen from the text.
+    chosen_indent: Option<Indent>,
+    found_indent: Option<Indent>,
     /// What the next save replaces.
     over: Over,
     /// What it was before it was saved under another name, until that went well.
@@ -306,7 +313,7 @@ pub(crate) struct File {
 
 impl File {
     pub(crate) fn new(loaded: Loaded, number: usize, proxy: Proxy<Message>) -> Self {
-        let Loaded { id, document, encoding, is_guess, over, copy, kept, watch } = loaded;
+        let Loaded { id, document, encoding, is_guess, over, copy, indent, kept, watch } = loaded;
         let text = EditorText::from_copy(copy);
         let colors = Rc::new(Colors::new(id, &text, proxy.clone()));
         let mut file = Self {
@@ -317,6 +324,8 @@ impl File {
             encoding,
             saved_encoding: encoding,
             is_guess,
+            chosen_indent: None,
+            found_indent: indent,
             over,
             before: None,
             disk: Disk::HasIt,
@@ -335,6 +344,7 @@ impl File {
         if let Some((kept, recovery)) = kept {
             // Over what is in the file, so that undoing leads back to that.
             file.text.turn_into(&kept.text, None);
+            file.found_indent = indent::find(&kept.text).or(file.found_indent);
             file.encoding = kept.encoding;
             // If the file has changed since, saving asks first.
             file.over = kept.over.map_or(Over::Nothing, Over::Version);
@@ -416,6 +426,16 @@ impl File {
     pub(crate) fn set_line_ends(&mut self, ends: LineEnds) {
         // No place is always in order.
         self.text.change(Vec::new(), Some(ends), None).unwrap_or(());
+    }
+
+    /// What the Tab key puts lines in with.
+    pub(crate) fn indent(&self) -> Indent {
+        let own = self.chosen_indent.or(self.found_indent);
+        own.unwrap_or_else(|| indent::usual(self.colors.is()))
+    }
+
+    pub(crate) const fn set_indent(&mut self, indent: Indent) {
+        self.chosen_indent = Some(indent);
     }
 
     pub(crate) fn set_language(&self, language: Language) {
@@ -781,6 +801,7 @@ impl File {
         self.text.saved(self.text.version());
         (self.encoding, self.is_guess) = (theirs.encoding, theirs.is_guess);
         self.saved_encoding = theirs.encoding;
+        self.found_indent = indent::find(&theirs.text).or(self.found_indent);
         self.over = Over::Version(theirs.version);
         (self.disk, self.notice) = (Disk::HasIt, None);
         self.keep_safe();

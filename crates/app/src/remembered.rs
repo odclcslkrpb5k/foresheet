@@ -14,6 +14,9 @@ use crate::look::{read_color, write_color};
 /// Files that are remembered. More than a menu is quick to look through would be of no use.
 const RECENT: usize = 12;
 
+/// How wide a tab can be shown.
+pub(crate) const TABS: std::ops::RangeInclusive<u8> = 1..=16;
+
 /// How small and how large text can be, in percent.
 pub(crate) const SIZES: std::ops::RangeInclusive<u16> = 50..=400;
 
@@ -26,6 +29,8 @@ pub(crate) struct Remembered {
     pub(crate) numbers: bool,
     /// How large text is, in percent of what the desktop has.
     pub(crate) size: u16,
+    /// How wide a tab is shown, in letters.
+    pub(crate) tab: u8,
     /// What is behind texts, if that is not the toolkit's own.
     pub(crate) background: Option<Color>,
     /// The last one first.
@@ -34,7 +39,14 @@ pub(crate) struct Remembered {
 
 impl Default for Remembered {
     fn default() -> Self {
-        Self { wraps: false, numbers: true, size: 100, background: None, recent: Vec::new() }
+        Self {
+            wraps: false,
+            numbers: true,
+            size: 100,
+            tab: 4,
+            background: None,
+            recent: Vec::new(),
+        }
     }
 }
 
@@ -72,6 +84,10 @@ impl Remembered {
                     let size = rest(line).and_then(|size| size.parse().ok());
                     known.size = size.filter(|size| SIZES.contains(size)).unwrap_or(known.size);
                 }
+                _ if line.starts_with(b"tab ") => {
+                    let tab = rest(line).and_then(|tab| tab.parse().ok());
+                    known.tab = tab.filter(|tab| TABS.contains(tab)).unwrap_or(known.tab);
+                }
                 _ if line.starts_with(b"background ") => {
                     known.background = rest(line).and_then(read_color);
                 }
@@ -89,10 +105,11 @@ impl Remembered {
     fn to_bytes(&self) -> Vec<u8> {
         let word = |is_on| if is_on { "yes" } else { "no" };
         let mut looks = format!(
-            "wrap {}\nnumbers {}\nsize {}\n",
+            "wrap {}\nnumbers {}\nsize {}\ntab {}\n",
             word(self.wraps),
             word(self.numbers),
-            self.size
+            self.size,
+            self.tab
         );
         if let Some(color) = self.background {
             looks.extend(["background ", &write_color(color), "\n"]);
@@ -152,6 +169,7 @@ mod tests {
             wraps: true,
             numbers: false,
             size: 130,
+            tab: 8,
             background: read_color("#1e1e1e"),
             recent: Vec::new(),
         };
@@ -162,10 +180,10 @@ mod tests {
         assert!(!known.opened(Path::new("/x\nwrap no")));
         assert_eq!(Remembered::parse(&known.to_bytes()), known);
         let strange = Remembered::parse(
-            b"wrap perhaps\nsize 9\nsize x\nbackground pink\nrecent a\n\xff\xfe\nrecent /a",
+            b"wrap perhaps\nsize 9\nsize x\ntab 0\nbackground pink\nrecent a\n\xff\xfe\nrecent /a",
         );
         assert_eq!(strange.recent, [PathBuf::from("/a")]);
-        assert_eq!((strange.size, strange.background), (100, None));
+        assert_eq!((strange.size, strange.tab, strange.background), (100, 4, None));
         for n in 0..30 {
             known.opened(Path::new(&format!("/{n}")));
         }

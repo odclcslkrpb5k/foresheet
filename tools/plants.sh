@@ -80,3 +80,5 @@ plant_marks_not_shown() { sed -i 's/changes.iter().map(|change| mark/changes.ite
 plant_keyboard_left_on_button() { sed -i '/^        \/\/ Afterwards the keyboard/,/focus/d' crates/app/src/pane.rs; }
 plant_encoding_not_saved() { sed -i 's/let is_other = self.encoding != self.saved_encoding \&\& self.document.is_some()/let is_other = self.is_guess/' crates/app/src/file.rs; }
 plant_dropped_elsewhere() { sed -i 's/self.open_paths(files, failed, from);/self.open_paths(files, failed, from.filter(|_| false));/' "$program"; }
+plant_indent_not_found() { sed -i 's/let own = self.chosen_indent.or(self.found_indent);/let own = self.chosen_indent;/' crates/app/src/file.rs; }
+plant_indent_not_told() { sed -i 's/editor.set_indent(indent)/editor.set_indent(spaces(2))/' crates/app/src/pane.rs; }

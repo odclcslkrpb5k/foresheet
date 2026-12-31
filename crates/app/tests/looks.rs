@@ -147,3 +147,57 @@ fn another_encoding_is_unsaved_until_it_is_saved() {
     desk.wait_for_file("a.txt", "\u{feff}\u{e9}\n");
     wait_for("no star in the title", || (!desk.windows()[0].title.starts_with('*')).then_some(()));
 }
+
+const TAB: u32 = 0xff09;
+const SHIFT: u32 = 0xffe1;
+
+#[test]
+fn the_tab_key_does_as_the_file_does() {
+    let (desk, _window) = open("indent", "a.py", "if a:\n  b\n");
+    desk.press(TAB, false);
+    desk.types("x");
+    desk.ctrl('s');
+    desk.wait_for_file("a.py", "  xif a:\n  b\n");
+    // All of it in by a step, and out by two.
+    desk.ctrl('a');
+    desk.press(TAB, false);
+    desk.ctrl('s');
+    desk.wait_for_file("a.py", "    xif a:\n    b\n");
+    desk.press_with(TAB, &[SHIFT]);
+    desk.press_with(TAB, &[SHIFT]);
+    desk.ctrl('s');
+    desk.wait_for_file("a.py", "xif a:\nb\n");
+}
+
+#[test]
+fn where_a_file_does_not_show_it_the_tab_key_goes_by_the_language() {
+    let (desk, _window) = open("usual", "a.rs", "let a = 1;\n");
+    // The language is known once a thread has said so.
+    wait_for_color(&desk, KEYWORD, true);
+    desk.press(TAB, false);
+    desk.ctrl('s');
+    desk.wait_for_file("a.rs", "    let a = 1;\n");
+    desk.asks(&["b.txt"]);
+    desk.wait_for(&["/b.txt"]);
+    desk.press(TAB, false);
+    desk.ctrl('s');
+    desk.wait_for_file("b.txt", "\tone\ntwo\n");
+}
+
+/// The button for what the Tab key types, where it says "Tabs".
+const INDENT: (i16, i16) = (755, 628);
+
+#[test]
+fn what_the_tab_key_types_is_chosen() {
+    let (desk, _window) = open("chosen", "a.txt", "a\n");
+    desk.click(INDENT);
+    sleep(Duration::from_millis(200));
+    // Two spaces, after tabs.
+    for key in [DOWN, DOWN, ENTER] {
+        desk.press(key, false);
+        sleep(Duration::from_millis(50));
+    }
+    desk.press(TAB, false);
+    desk.ctrl('s');
+    desk.wait_for_file("a.txt", "  a\n");
+}

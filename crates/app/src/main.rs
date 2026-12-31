@@ -8,6 +8,7 @@ mod colors;
 mod command;
 mod dropped;
 mod file;
+mod indent;
 mod look;
 mod pane;
 mod program;

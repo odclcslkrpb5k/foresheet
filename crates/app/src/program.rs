@@ -534,7 +534,7 @@ impl Foresheet {
                 if let (Some((tab, _, ui)), Some(file)) =
                     (self.at(program, id), self.files.get(&id))
                 {
-                    tab.pane.open_fact(ui, file, fact)?;
+                    tab.pane.open_fact(ui, file, &self.look, fact)?;
                 }
             }
             Do::Language(language) => {
@@ -545,6 +545,12 @@ impl Foresheet {
                     tab.pane.restyle(ui)?;
                 }
                 self.see(program, id)?;
+                return self.tell(program, id);
+            }
+            Do::Indent(indent) => {
+                if let Some(file) = self.files.get_mut(&id) {
+                    file.set_indent(indent);
+                }
                 return self.tell(program, id);
             }
             Do::ReadAs(encoding) => {
@@ -713,6 +719,10 @@ impl Foresheet {
             }
             Look::Background(color) => {
                 look.background = color;
+                look.size
+            }
+            Look::Tab(letters) => {
+                look.tab = letters;
                 look.size
             }
             Look::AskForBackground => return self.ask_for_background(program, id),

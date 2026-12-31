@@ -13,7 +13,7 @@ In priority order, it aims for:
 5. **Large files** that stay usable.
 
 **Status: usable, and young.** Tabs that move between windows, find and replace, what other programs write, and what was not saved is there again after a crash. Marks beside the text show what has changed
-since git's last commit, and code has colours in 170 languages. Still to come: Tab for spaces, many carets, files over 64 MB.
+since git's last commit, and code has colours in 170 languages. Still to come: many carets, files over 64 MB.
 [The plan](docs/plan.md) has the design, the milestones, and what is open.
 
 It follows the [Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typescript) and is built on
@@ -40,9 +40,11 @@ edited, as git: `git config core.editor 'foresheet --wait'`.
 | Alt+Enter, or a click on a mark | the old text of a change |
 | Ctrl++, Ctrl+-, Ctrl+0 | larger text, smaller, as large as the desktop's |
 | Alt+Backspace | puts the old text back, while it is shown |
+| Tab, Shift+Tab | the next stop, or selected lines in and out: with tabs or spaces, as the file has it |
 | Ctrl+Z, Ctrl+Shift+Z | undo, redo |
 
-The background is in the menu, with some to choose and any other by its number; all colours are made to be read on it. The line at the bottom has the language, the encoding and how lines end, each with a menu.
+The background is in the menu, with some to choose and any other by its number; all colours are made to be read on it. The line at the bottom has the language, what the Tab key
+types, the encoding and how lines end, each with a menu.
 
 ## Install
 

@@ -8,14 +8,15 @@ use foresheet_colors::Grammar;
 use foresheet_instance::Place;
 use paranoid_ui::{
     Button, Color, Column, Container, Editor, EditorPlace, EditorText, Family, FindBar, Finding,
-    Icon, Id, Key, Label, LineEnds, Menu, MenuItem, Modifiers, Panel, Row, Size, TextSize, Ui,
-    UiError,
+    Icon, Id, Indent, Key, Label, LineEnds, Menu, MenuItem, Modifiers, Panel, Row, Size, TextSize,
+    Ui, UiError,
 };
 use paranoid_ui_document::Encoding;
 
 use crate::changed::describe;
 use crate::colors::Language;
 use crate::file::{Act, File, FileId};
+use crate::indent::{describe as describe_indent, spaces};
 use crate::look::{BACKGROUNDS, Inks, mark};
 use crate::program::Message;
 use crate::remembered::Remembered;
@@ -46,12 +47,15 @@ pub(crate) enum Look {
     /// What is behind them; without one it is the toolkit's.
     Background(Option<Color>),
     AskForBackground,
+    /// How wide a tab is shown.
+    Tab(u8),
 }
 
 /// What the line at the bottom tells of a text, and its menu changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fact {
     Language,
+    Indent,
     Encoding,
     Ends,
 }
@@ -78,6 +82,8 @@ pub(crate) enum Do {
     /// Opens the menu of something that the line at the bottom tells.
     Fact(Fact),
     Language(Language),
+    /// What the Tab key puts lines in with.
+    Indent(Indent),
     /// Reads the file again as if it were in this encoding.
     ReadAs(Encoding),
     SaveAsEncoding(Encoding),
@@ -113,8 +119,8 @@ pub(crate) struct Pane {
     menu: Id<Button<Message>>,
     place: Id<Label>,
     git: Id<Label>,
-    /// The language, the encoding and how lines end, each with a menu.
-    facts: [Id<Button<Message>>; 3],
+    /// The language, what lines are put in with, the encoding and how lines end, each with a menu.
+    facts: [Id<Button<Message>>; 4],
     old: Old,
     /// The change whose old text is shown, by its number.
     pub(crate) shown: Option<usize>,
@@ -184,6 +190,7 @@ impl Pane {
         };
         let facts = [
             fact("Language", Do::Fact(Fact::Language))?,
+            fact("What the Tab key types", Do::Fact(Fact::Indent))?,
             fact("Encoding", Do::Fact(Fact::Encoding))?,
             fact("How lines end", Do::Fact(Fact::Ends))?,
         ];
@@ -217,6 +224,8 @@ impl Pane {
         ui.update_view(self.editor, |editor| editor.set_wrapping(look.wraps))?;
         ui.update_view(self.editor, |editor| editor.set_line_numbers(look.numbers))?;
         ui.update_view(self.editor, |editor| editor.set_text_size(size))?;
+        ui.update_view(self.editor, |editor| editor.set_tab_width(look.tab))?;
+        ui.update_view(self.old.view, |editor| editor.set_tab_width(look.tab))?;
         ui.update_view(self.old.view, |editor| editor.set_text_size(size))?;
         self.set_marks(ui, file)?;
         self.restyle(ui)
@@ -259,7 +268,10 @@ impl Pane {
             LineEnds::Dos => "CRLF",
         };
         let language = file.colors.is().unwrap_or("Plain Text");
-        for (button, text) in self.facts.iter().zip([language, &file.encoding_name(), ends]) {
+        let indent = file.indent();
+        ui.update_view(self.editor, |editor| editor.set_indent(indent))?;
+        let facts = [language, &describe_indent(indent), &file.encoding_name(), ends];
+        for (button, text) in self.facts.iter().zip(facts) {
             ui.set_text(*button, text)?;
         }
         let [language, ..] = self.facts;
@@ -344,11 +356,13 @@ impl Pane {
         &self,
         ui: &mut Ui<Message>,
         file: &File,
+        look: &Remembered,
         fact: Fact,
     ) -> Result<(), UiError> {
-        let [language, encoding, ends] = self.facts;
+        let [language, indent, encoding, ends] = self.facts;
         let (button, menu) = match fact {
             Fact::Language => (language, language_menu(file)),
+            Fact::Indent => (indent, indent_menu(file, look)),
             Fact::Encoding => (encoding, encoding_menu(file)),
             Fact::Ends => (ends, ends_menu(file)),
         };
@@ -398,6 +412,8 @@ fn add_editor(
     let mut editor = Editor::showing(&file.text)
         .family(Family::Mono)
         .keeps_indent()
+        .indents_with(file.indent())
+        .tab_width(look.tab)
         .max_bytes(crate::file::MOST)
         .style(move |part| colors.style(part))
         .with_marks(move |number| does(Do::Change(Which::Number(number))))
@@ -434,6 +450,27 @@ fn encoding_menu(file: &File) -> Menu<Message> {
     Menu::new()
         .item(MenuItem::submenu("Save as", all(Do::SaveAsEncoding)))
         .item(MenuItem::submenu("Read again as", all(Do::ReadAs)).enabled(can_read))
+}
+
+fn indent_menu(file: &File, look: &Remembered) -> Menu<Message> {
+    let id = file.id;
+    let own = file.indent();
+    let item = |indent| {
+        let label = describe_indent(indent);
+        MenuItem::new(label, Message::Do(id, Do::Indent(indent))).radio(indent == own)
+    };
+    let all = [Indent::Tab, spaces(2), spaces(3), spaces(4), spaces(8)];
+    let widths = [2, 3, 4, 8].map(|letters| {
+        let what = Do::Look(Look::Tab(letters));
+        MenuItem::new(format!("{letters} Letters Wide"), Message::Do(id, what))
+            .radio(letters == look.tab)
+    });
+    let widths = widths.into_iter().fold(Menu::new(), Menu::item);
+    all.map(item)
+        .into_iter()
+        .fold(Menu::new(), Menu::item)
+        .separator()
+        .item(MenuItem::submenu("Tabs Are Shown", widths))
 }
 
 fn ends_menu(file: &File) -> Menu<Message> {
