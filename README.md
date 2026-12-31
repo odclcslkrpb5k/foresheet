@@ -13,7 +13,7 @@ In priority order, it aims for:
 5. **Large files** that stay usable.
 
 **Status: usable, and young.** Tabs that move between windows, find and replace, what other programs write, and what was not saved is there again after a crash. Marks beside the text show what has changed
-since git's last commit, and code has colours in 170 languages. Still to come: many carets, files over 64 MB.
+since git's last commit, and code has colours in 170 languages. Many carets work as in Sublime Text. Still to come: files over 64 MB.
 [The plan](docs/plan.md) has the design, the milestones, and what is open.
 
 It follows the [Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typescript) and is built on
@@ -42,6 +42,22 @@ edited, as git: `git config core.editor 'foresheet --wait'`.
 | Alt+Backspace | puts the old text back, while it is shown |
 | Tab, Shift+Tab | the next stop, or selected lines in and out: with tabs or spaces, as the file has it |
 | Ctrl+Z, Ctrl+Shift+Z | undo, redo |
+
+### Several carets
+
+| Keys | |
+|---|---|
+| Ctrl+D | the word, and then the next that is the same as well |
+| Ctrl+K, Ctrl+D | leaves out the last one, and goes on to the next |
+| Ctrl+Shift+D, Alt+F3 | all that are the same |
+| Alt+Enter while finding | all that is found |
+| Ctrl+Shift+L | one for each selected line |
+| Alt+Shift+Up, Alt+Shift+Down | another above, below |
+| Ctrl and a click or a drag | another where the mouse is |
+| the middle button dragged, or the right one with Shift | a column |
+| Ctrl+U, Escape | takes back the last change of the carets, leaves one |
+
+Each copies and pastes its own, and all that they do at once is one step to undo.
 
 The background is in the menu, with some to choose and any other by its number; all colours are made to be read on it. The line at the bottom has the language, what the Tab key
 types, the encoding and how lines end, each with a menu.

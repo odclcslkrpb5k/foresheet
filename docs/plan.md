@@ -247,6 +247,16 @@ Worktrees and submodules are tests.
 
 ## 7. Many carets, as in Sublime Text
 
+**Built** (2026-12-31). The editor of paranoid-ui has the carets, and types, copies and undoes at each (0ee1371). What makes several of one is in the app's `carets.rs`: it takes a text and what is selected, and gives back what is to be
+selected, so all of it is tested without a window. Otherwise than planned:
+
+- **All that are the same is Ctrl+Shift+D as well,** as Xfce opens its application finder with Alt+F3. Alt+Shift+Up and Down are not in the menu, and neither is what the mouse does.
+- **Alt+Enter** shows the old text of a change, unless the bar for finding is open.
+- More than 10,000 are refused with a notice that offers to replace instead.
+- None of it was compared with Sublime Text itself yet: it was not on the owner's desktop. The keys marked 2 are still from memory.
+
+The colours follow at each caret, and between two nothing flickers: 0.2 ms for 100 carets in 3,000 lines, 19 ms for 10,000 in 100,000 (one run each, a cloud machine, 2.3 GHz, without a display).
+
 | Keys | Does | |
 |---|---|---|
 | Ctrl+D | the word, then the next that is the same | 1 |
@@ -373,7 +383,7 @@ Each from M1 on ends with a program that can be used.
 | M0, done but for the keys | Repository and gate. Sublime, Mousepad and our keys tried on the owner's desktop. Section 10 agreed. A program that opens one file, for goal 2 | the targets are replaced by measured ones |
 | M1 | **Replaces Mousepad:** sections 4, 5 and 9, with `changes` and `instance` | goals 1 and 2, goal 3 for one caret up to 64 MB; and the owner has used it for a week and does not go back |
 | M2, usable, see "Built" in section 6 | Git markers | goal 4, and every line of the table in section 6 has a test |
-| M3 | Many carets | goal 3 for many carets, and every rule in section 7 has a test |
+| M3, usable, see "Built" in section 7 | Many carets | goal 3 for many carets, and every rule in section 7 has a test |
 | M4, done but for the time to open with colours | Colours | goals 2 and 3 still met |
 | M5 | Large files | goals 3 and 5; 1 GB opened, edited and saved exactly |
 

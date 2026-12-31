@@ -74,7 +74,7 @@ plant_commit_not_heard() { sed -i '/^            Message::Git(folders)/,/^      
 plant_outdated_state_trusted() { sed -i 's/let is_all_read = self.at == self.end;/let is_all_read = self.at <= self.end;/' crates/colors/src/reader.rs; }
 plant_grammar_not_allowed() { sed -i '/^SSH Config\t/d' crates/colors/grammars-excluded.txt; }
 plant_colours_too_faint() { sed -i 's/^const FOR_LETTERS: f64 = 4.5;/const FOR_LETTERS: f64 = 3.0;/' crates/app/src/look.rs; }
-plant_colours_left_behind() { sed -i 's/start: place(token.start), end/start: token.start, end/' crates/app/src/colors.rs; }
+plant_colours_left_behind() { sed -i 's/tokens.push(Token { start: from, end: to, ..\*token });/tokens.push(Token { start: from, end: from.saturating_add(1), ..*token });/' crates/app/src/colors.rs; }
 plant_far_lines_wait() { sed -i 's/^const FAR: usize = 400;/const FAR: usize = 4_000_000;/' crates/app/src/colors.rs; }
 plant_marks_not_shown() { sed -i 's/changes.iter().map(|change| mark/changes.iter().skip(99).map(|change| mark/' crates/app/src/pane.rs; }
 plant_keyboard_left_on_button() { sed -i '/^        \/\/ Afterwards the keyboard/,/focus/d' crates/app/src/pane.rs; }
@@ -82,3 +82,8 @@ plant_encoding_not_saved() { sed -i 's/let is_other = self.encoding != self.save
 plant_dropped_elsewhere() { sed -i 's/self.open_paths(files, failed, from);/self.open_paths(files, failed, from.filter(|_| false));/' "$program"; }
 plant_indent_not_found() { sed -i 's/let own = self.chosen_indent.or(self.found_indent);/let own = self.chosen_indent;/' crates/app/src/file.rs; }
 plant_indent_not_told() { sed -i 's/editor.set_indent(indent)/editor.set_indent(spaces(2))/' crates/app/src/pane.rs; }
+plant_part_of_a_word_is_same() { sed -i 's/let is_word = same(&self.by_word, all);/let is_word = false;/' crates/app/src/carets.rs; }
+plant_taken_twice() { sed -i 's/all.get(next).is_none_or(|one| one.bytes().start >= bytes.end)/all.get(next).is_none_or(|one| one.bytes().start >= bytes.start)/' crates/app/src/carets.rs; }
+plant_carets_not_noted() { sed -i 's/self.past.borrow_mut().note(editor.shared().number(), all);/self.past.borrow_mut().note(editor.shared().number(), all.into_iter().take(1).collect());/' crates/app/src/pane.rs; }
+plant_found_not_selected() { sed -i 's/if !tab.pane.is_finding() {/if tab.pane.is_finding() {/' "$program"; }
+plant_between_carets_changed() { sed -i 's/^    Some(places)$/    Some(places).filter(|all| all.len() < 2)/' crates/app/src/colors.rs; }

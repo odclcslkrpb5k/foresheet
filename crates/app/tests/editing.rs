@@ -13,6 +13,10 @@ use rustix::process::Signal;
 /// X11's names of keys.
 const ESCAPE: u32 = 0xff1b;
 const ENTER: u32 = 0xff0d;
+const DOWN: u32 = 0xff54;
+const CTRL: u32 = 0xffe3;
+const ALT: u32 = 0xffe9;
+const SHIFT: u32 = 0xffe1;
 
 /// Longer than it takes to hear of another program's write, and to do something wrong about it.
 const A_WHILE: Duration = Duration::from_millis(700);
@@ -277,4 +281,77 @@ fn a_new_name_that_cannot_be_had_leaves_the_old_one() {
     desk.focus(window.window);
     desk.ctrl('s');
     desk.wait_for_file("a.txt", "xone\n");
+}
+
+#[test]
+fn several_carets_type_at_once_and_go_back_as_one_step() {
+    let (desk, _window) = open("carets", "one two one\none\n");
+    for _ in 0..3 {
+        desk.ctrl('d');
+    }
+    desk.types("x");
+    desk.ctrl('s');
+    desk.wait_for_file("a.txt", "x two x\nx\n");
+    desk.types("y");
+    desk.press(ESCAPE, false);
+    // One is left, the last that was made.
+    desk.types("z");
+    desk.ctrl('s');
+    desk.wait_for_file("a.txt", "xy two xy\nxyz\n");
+    for _ in 0..4 {
+        desk.ctrl('z');
+    }
+    desk.ctrl('s');
+    desk.wait_for_file("a.txt", "one two one\none\n");
+}
+
+#[test]
+fn a_caret_for_each_line_and_one_below() {
+    let (desk, _window) = open("lines", "1\n2\n3\n");
+    desk.press_with(DOWN, &[ALT, SHIFT]);
+    desk.types("a");
+    desk.ctrl('s');
+    desk.wait_for_file("a.txt", "a1\na2\n3\n");
+    desk.press(ESCAPE, false);
+    desk.ctrl('a');
+    desk.ctrl_shift('l');
+    // All of each line is selected.
+    desk.types("b");
+    desk.ctrl('s');
+    desk.wait_for_file("a.txt", "b\nb\nb\n");
+}
+
+#[test]
+fn one_is_left_out_and_the_last_step_is_taken_back() {
+    let (desk, _window) = open("skipped", "a a a a\n");
+    desk.ctrl('d');
+    desk.ctrl('d');
+    desk.press_with('k'.into(), &[CTRL]);
+    desk.ctrl('d');
+    desk.ctrl('d');
+    desk.ctrl('u');
+    desk.types("x");
+    desk.ctrl('s');
+    desk.wait_for_file("a.txt", "x a x a\n");
+}
+
+#[test]
+fn all_that_is_found_is_selected() {
+    let (desk, _window) = open("found", "an ant\nAN\n");
+    desk.ctrl('f');
+    desk.types("an");
+    sleep(Duration::from_millis(200));
+    desk.press_with(ENTER, &[ALT]);
+    desk.types("x");
+    desk.ctrl('s');
+    desk.wait_for_file("a.txt", "x xt\nx\n");
+}
+
+#[test]
+fn all_that_are_the_same_are_selected_by_one_key() {
+    let (desk, _window) = open("same", "ab abc ab\nab\n");
+    desk.ctrl_shift('d');
+    desk.types("x");
+    desk.ctrl('s');
+    desk.wait_for_file("a.txt", "x abc x\nx\n");
 }

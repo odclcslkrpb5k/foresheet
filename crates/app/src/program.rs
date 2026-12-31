@@ -20,6 +20,7 @@ use paranoid_ui::{
 use paranoid_ui_document::{Found, recovery_folder};
 
 use crate::Failure;
+use crate::carets::Carets;
 use crate::changed::{at, beside};
 use crate::dropped;
 use crate::file::{About, Act, File, FileId, Loaded, MOST, Paths};
@@ -510,6 +511,8 @@ impl Foresheet {
                 }
             }
             Do::GoToLine => self.ask_for_line(program, id)?,
+            Do::Carets(what) => return self.make_carets(program, id, what),
+            Do::AltEnter => return self.alt_enter(program, id),
             Do::Change(which) => return self.go_to_change(program, id, which),
             Do::PutBack => {
                 let shown = self.tab_of(id).and_then(|tab| tab.pane.shown);
@@ -687,6 +690,40 @@ impl Foresheet {
         tab.pane.open_menu(ui, file, &self.look, Some(window))
     }
 
+    fn make_carets(
+        &mut self,
+        program: &mut Program<Message>,
+        id: FileId,
+        what: Carets,
+    ) -> Result<(), UiError> {
+        let Some((tab, _, ui)) = self.at(program, id) else { return Ok(()) };
+        let is_too_many = tab.pane.make_carets(ui, what)?;
+        self.made_carets(program, id, is_too_many)
+    }
+
+    /// Selects all that is found, or without the bar for that shows the old text of a change.
+    fn alt_enter(&mut self, program: &mut Program<Message>, id: FileId) -> Result<(), UiError> {
+        let Some((tab, _, ui)) = self.at(program, id) else { return Ok(()) };
+        if !tab.pane.is_finding() {
+            return self.go_to_change(program, id, Which::Here);
+        }
+        let is_too_many = tab.pane.select_found(ui)?;
+        self.made_carets(program, id, is_too_many)
+    }
+
+    fn made_carets(
+        &mut self,
+        program: &mut Program<Message>,
+        id: FileId,
+        is_too_many: bool,
+    ) -> Result<(), UiError> {
+        if let Some(file) = self.files.get_mut(&id).filter(|_| is_too_many) {
+            file.too_many_carets();
+            self.tell(program, id)?;
+        }
+        self.see(program, id)
+    }
+
     /// The lines that are seen get their colours first.
     fn see(&self, program: &mut Program<Message>, id: FileId) -> Result<(), UiError> {
         if let (Some((tab, _, ui)), Some(file)) = (self.at(program, id), self.files.get(&id)) {
@@ -814,6 +851,9 @@ impl Foresheet {
             ui.focus(tab.pane.editor)?;
         }
         self.tell(program, id)?;
+        if what == Act::Replace {
+            self.act(program, id, Do::OpenFind)?;
+        }
         if needs_name || what == Act::SaveAs {
             self.to_name.push_back(id);
             self.ask_for_name(program)?;

@@ -40,44 +40,125 @@ const PATIENCE_PER_BYTE: u64 = 25;
 /// Parts of a line that get a colour. More takes long to lay out, and is in no text that a person has written.
 const MOST: usize = 512;
 
-/// Lines from `from` to `old_end` that are now those from `from` to `new_end`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Moved {
-    from: usize,
-    old_end: usize,
-    new_end: usize,
-    /// How much of the first line is as before, and how much at the end of the last, in bytes.
-    head: usize,
-    tail: usize,
+/// Some bytes that others are in the place of now, in the old text and in the new one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Place {
+    old: Range<usize>,
+    new: Range<usize>,
 }
 
-impl Moved {
-    /// What some changes, one after the other, have made of a text. All that lies between the first and the last counts as changed.
+/// Lines that are others now, in the old text and in the new one. All between two of these are as they were.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Moved {
+    old: Range<usize>,
+    new: Range<usize>,
+}
+
+/// What some changes, one after the other, have made of a text. Each caret makes one, and between them nothing has changed.
+struct Moves {
+    /// In the order of the text.
+    places: Vec<Place>,
+    lines: Vec<Moved>,
+}
+
+/// The places of changes that were made one after the other, if those go down through the text, as when it is typed at several carets, or up, as when that is
+/// undone. What each says is about the text as those before it have left it.
+fn in_order(edits: &[Edit]) -> Option<Vec<Place>> {
+    let mut places: Vec<Place> = Vec::with_capacity(edits.len());
+    let (mut gone, mut come) = (0_usize, 0_usize);
+    let mut add = |places: &mut Vec<Place>, old: Range<usize>, length: usize| {
+        let start = old.start.saturating_add(come).saturating_sub(gone);
+        gone = gone.saturating_add(old.len());
+        come = come.saturating_add(length);
+        places.push(Place { old, new: start..start.saturating_add(length) });
+    };
+    if edits.is_sorted_by(|one, next| {
+        next.bytes.start >= one.bytes.start.saturating_add(one.text.len())
+    }) {
+        let (mut before, mut after) = (0_usize, 0_usize);
+        for Edit { bytes, text } in edits {
+            let start = bytes.start.saturating_add(before).saturating_sub(after);
+            add(&mut places, start..start.saturating_add(bytes.len()), text.len());
+            before = before.saturating_add(bytes.len());
+            after = after.saturating_add(text.len());
+        }
+    } else if edits.is_sorted_by(|one, next| next.bytes.end <= one.bytes.start) {
+        for Edit { bytes, text } in edits.iter().rev() {
+            add(&mut places, bytes.clone(), text.len());
+        }
+    } else {
+        return None;
+    }
+    Some(places)
+}
+
+/// The same as one place, from the first to the last.
+fn as_one(old: &TextCopy, new: &TextCopy, edits: Option<&[Edit]>) -> Place {
+    let (mut start, mut rest, mut length) = (old.len(), old.len(), old.len());
+    for Edit { bytes, text } in edits.unwrap_or_default() {
+        start = start.min(bytes.start);
+        rest = rest.min(length.saturating_sub(bytes.end));
+        length = length.saturating_sub(bytes.len()).saturating_add(text.len());
+    }
+    if edits.is_none() {
+        (start, rest) = (0, 0);
+    }
+    // Where one text only repeats what is around it, the two could meet.
+    start = start.min(old.len()).min(new.len());
+    rest = rest.min(old.len().saturating_sub(start)).min(new.len().saturating_sub(start));
+    let end = |text: &TextCopy| text.len().saturating_sub(rest);
+    Place { old: start..end(old), new: start..end(new) }
+}
+
+impl Moves {
     fn new(old: &TextCopy, new: &TextCopy, edits: Option<&[Edit]>) -> Self {
-        let (mut start, mut rest, mut length) = (old.len(), old.len(), old.len());
-        for Edit { bytes, text } in edits.unwrap_or_default() {
-            start = start.min(bytes.start);
-            rest = rest.min(length.saturating_sub(bytes.end));
-            length = length.saturating_sub(bytes.len()).saturating_add(text.len());
-        }
-        if edits.is_none() {
-            (start, rest) = (0, 0);
-        }
-        // Where one text only repeats what is around it, the two could meet.
-        start = start.min(old.len()).min(new.len());
-        rest = rest.min(old.len().saturating_sub(start)).min(new.len().saturating_sub(start));
+        let places = edits.and_then(in_order).unwrap_or_else(|| vec![as_one(old, new, edits)]);
         let line = |text: &TextCopy, byte: usize| text.line_and_column(byte).0;
-        let from = line(old, start);
-        let old_last = line(old, old.len().saturating_sub(rest));
-        let new_last = line(new, new.len().saturating_sub(rest));
-        let end_of_last = old.line(old_last).end;
-        Self {
-            from,
-            old_end: old_last.saturating_add(1),
-            new_end: new_last.saturating_add(1),
-            head: start.saturating_sub(old.line(from).start),
-            tail: rest.saturating_sub(old.len().saturating_sub(end_of_last)),
+        let mut lines: Vec<Moved> = Vec::new();
+        for place in &places {
+            let all = |text: &TextCopy, bytes: &Range<usize>| {
+                line(text, bytes.start)..line(text, bytes.end).saturating_add(1)
+            };
+            let (own, now) = (all(old, &place.old), all(new, &place.new));
+            match lines.last_mut() {
+                // Two carets on one line.
+                Some(last) if own.start < last.old.end || now.start < last.new.end => {
+                    last.old.end = last.old.end.max(own.end);
+                    last.new.end = last.new.end.max(now.end);
+                }
+                _ => lines.push(Moved { old: own, new: now }),
+            }
         }
+        Self { places, lines }
+    }
+
+    /// Where a byte of the old text is now, and what was typed right at it is before it. In what is gone there is only the end that is asked for.
+    fn byte(&self, byte: usize, is_start: bool) -> usize {
+        let next = self.places.partition_point(|place| place.old.end <= byte);
+        if let Some(place) = self.places.get(next).filter(|place| place.old.start < byte) {
+            return if is_start { place.new.end } else { place.new.start };
+        }
+        if is_start
+            && let Some(place) = self.places.get(next).filter(|place| place.old.start == byte)
+        {
+            return place.new.end;
+        }
+        let last = next.checked_sub(1).and_then(|last| self.places.get(last));
+        last.map_or(byte, |last| last.new.end.saturating_add(byte.saturating_sub(last.old.end)))
+    }
+
+    /// Where a line of the old text is now, unless it is another.
+    fn line(&self, line: usize) -> Option<usize> {
+        let next = self.lines.partition_point(|moved| moved.old.end <= line);
+        if self.lines.get(next).is_some_and(|moved| moved.old.start <= line) {
+            return None;
+        }
+        let last = next.checked_sub(1).and_then(|last| self.lines.get(last));
+        Some(
+            last.map_or(line, |last| {
+                last.new.end.saturating_add(line.saturating_sub(last.old.end))
+            }),
+        )
     }
 }
 
@@ -87,72 +168,59 @@ struct Table {
 }
 
 impl Table {
-    /// Goes along with a change. What the thread will say of the lines that were typed in is mostly what they have here.
-    fn follow(&mut self, moved: &Moved, new: TextCopy) {
-        let first = self.lines.get(moved.from).cloned().unwrap_or_default();
-        let last = moved.old_end.saturating_sub(1);
-        let last_length = length(&self.of, last);
-        let last = self.lines.get(last).cloned().unwrap_or_default();
-        let count = moved.new_end.saturating_sub(moved.from);
-        let mut lines = vec![Line::default(); count];
-        let before = first.iter().filter(|token| token.start < moved.head);
-        let mut before: Vec<Token> =
-            before.map(|token| Token { end: token.end.min(moved.head), ..*token }).collect();
-        // The end of the last line stands where that line ends now.
-        let new_length = length(&new, moved.new_end.saturating_sub(1));
-        let kept = last_length.saturating_sub(moved.tail);
-        let place =
-            |byte: usize| new_length.saturating_sub(last_length.saturating_sub(byte.max(kept)));
-        let after = last.iter().filter(|token| token.end > kept);
-        let mut after: Vec<Token> = after
-            .map(|token| Token { start: place(token.start), end: place(token.end), ..*token })
-            .collect();
-        if count == 1 {
-            // Within a word or a comment what is typed belongs to it.
-            if let (Some(left), Some(right)) = (before.last_mut(), after.first())
-                && left.end == moved.head
-                && left.class == right.class
-                && right.start == place(kept)
-            {
-                left.end = right.end;
-                after.remove(0);
-            } else if let Some(left) = before.last_mut()
-                && left.end == moved.head
-                && moved.tail == 0
-            {
-                left.end = new_length;
+    /// Goes along with changes. What the thread will say of the lines that were typed in is mostly what they have here.
+    fn follow(&mut self, moves: &Moves, new: TextCopy) {
+        let own = |moved: &Moved| {
+            let mut tokens: Vec<Token> = Vec::new();
+            for line in moved.old.clone() {
+                let start = line_of(&self.of, line).start;
+                for token in self.lines.get(line).map(|line| &**line).unwrap_or_default() {
+                    let from = moves.byte(start.saturating_add(token.start), true);
+                    let to = moves.byte(start.saturating_add(token.end), false);
+                    if from < to {
+                        tokens.push(Token { start: from, end: to, ..*token });
+                    }
+                }
             }
-            before.extend(after);
-            if let Some(line) = lines.first_mut() {
-                *line = before.into();
-            }
-        } else {
-            if let Some(line) = lines.first_mut() {
-                *line = before.into();
-            }
-            if let Some(line) = lines.last_mut() {
-                *line = after.into();
-            }
+            let line = |line: usize| -> Line {
+                let bytes = line_of(&new, line);
+                let within =
+                    |byte: usize| byte.clamp(bytes.start, bytes.end).saturating_sub(bytes.start);
+                let first = tokens.partition_point(|token| token.end <= bytes.start);
+                let tokens = tokens.iter().skip(first);
+                let tokens = tokens.take_while(|token| token.start < bytes.end);
+                tokens
+                    .map(|token| Token {
+                        start: within(token.start),
+                        end: within(token.end),
+                        ..*token
+                    })
+                    .collect()
+            };
+            moved.new.clone().map(line).collect::<Vec<Line>>()
+        };
+        let made: Vec<Vec<Line>> = moves.lines.iter().map(own).collect();
+        let mut lines = Vec::with_capacity(new.lines());
+        let mut before = std::mem::take(&mut self.lines).into_iter();
+        let mut at = 0_usize;
+        for (moved, made) in moves.lines.iter().zip(made) {
+            lines.extend(before.by_ref().take(moved.old.start.saturating_sub(at)));
+            before.by_ref().take(moved.old.len()).for_each(drop);
+            lines.extend(made);
+            at = moved.old.end;
         }
-        let end = moved.old_end.min(self.lines.len());
-        self.lines.splice(moved.from.min(end)..end, lines);
-        self.lines.resize(new.lines(), Line::default());
-        self.of = new;
+        lines.extend(before);
+        lines.resize(new.lines(), Line::default());
+        (self.lines, self.of) = (lines, new);
     }
 }
 
-fn length(text: &TextCopy, line: usize) -> usize {
-    line_of(text, line).len()
-}
-
-/// The bytes of a line, without its end.
+/// The bytes of a line, without its end. After the last there is nothing.
 fn line_of(text: &TextCopy, line: usize) -> Range<usize> {
     if line >= text.lines() {
         return text.len()..text.len();
     }
-    let bytes = text.line(line);
-    let has_end = text.part(bytes.end.saturating_sub(1)..bytes.end) == "\n" && !bytes.is_empty();
-    bytes.start..bytes.end.saturating_sub(usize::from(has_end))
+    text.line(line)
 }
 
 struct Text(TextCopy);
@@ -178,7 +246,7 @@ pub(crate) enum Language {
 }
 
 enum Work {
-    Changed(TextCopy, Moved),
+    Changed(TextCopy, Vec<Moved>),
     Seen(Range<usize>),
 }
 
@@ -311,9 +379,9 @@ impl Colors {
             return;
         }
         let new = self.text.copy();
-        let moved = moved(&self.text, &table.of, &new);
-        table.follow(&moved, new.clone());
-        self.order(Work::Changed(new, moved));
+        let moves = moves(&self.text, &table.of, &new);
+        table.follow(&moves, new.clone());
+        self.order(Work::Changed(new, moves.lines));
     }
 
     /// Takes in what the thread has found. Says whether anything looks different now.
@@ -327,18 +395,13 @@ impl Colors {
             What::Stopped(why) => self.stopped.set(Some(why)),
             What::Read(read) => {
                 let mut table = self.table.borrow_mut();
-                let moved = (news.of.number() != table.of.number())
-                    .then(|| moved(&self.text, &news.of, &table.of));
+                let moves = (news.of.number() != table.of.number())
+                    .then(|| moves(&self.text, &news.of, &table.of));
                 let mut is_other = false;
                 for (line, tokens) in (read.start..).zip(&read.lines) {
                     // The thread will hear of what was typed meanwhile, and read that again.
-                    let line = match moved {
-                        Some(moved) if line >= moved.old_end => {
-                            line.saturating_sub(moved.old_end).saturating_add(moved.new_end)
-                        }
-                        Some(moved) if line >= moved.from => continue,
-                        Some(_) | None => line,
-                    };
+                    let now = moves.as_ref().map_or(Some(line), |moves| moves.line(line));
+                    let Some(line) = now else { continue };
                     if let Some(known) = table.lines.get_mut(line).filter(|known| *known != tokens)
                     {
                         *known = Arc::clone(tokens);
@@ -370,9 +433,9 @@ impl Colors {
 }
 
 /// What has happened between two copies of a text, of which the second is the text now.
-fn moved(text: &EditorText, old: &TextCopy, new: &TextCopy) -> Moved {
+fn moves(text: &EditorText, old: &TextCopy, new: &TextCopy) -> Moves {
     let Edits { edits, .. } = text.edits_since(old.number());
-    Moved::new(old, new, edits.as_deref())
+    Moves::new(old, new, edits.as_deref())
 }
 
 /// The thread: reads as long as there is something to read, and ends when nobody wants it any more.
@@ -387,7 +450,11 @@ fn run(mut reader: Reader, of: TextCopy, orders: &Receiver<Work>, tell: &impl Fn
         let order = if reader.at() >= until { orders.recv().ok() } else { orders.try_recv().ok() };
         match order {
             Some(Work::Changed(new, moved)) => {
-                reader.changed(moved.from, moved.old_end, moved.new_end);
+                // One after the other, each in the text as those before it have left it.
+                for Moved { old, new } in moved {
+                    let old_end = new.start.saturating_add(old.len());
+                    reader.changed(new.start, old_end, new.end);
+                }
                 (text, guessed) = (Text(new), 0..0);
                 continue;
             }
@@ -433,6 +500,7 @@ fn run(mut reader: Reader, of: TextCopy, orders: &Receiver<Work>, tell: &impl Fn
 #[cfg(test)]
 mod tests {
     use foresheet_colors::Class;
+    use proptest::prelude::*;
 
     use super::*;
 
@@ -440,22 +508,17 @@ mod tests {
         Token { start, end, class: Class::Comment }
     }
 
-    /// Makes a change in a text whose lines have these tokens, and gives back what they have then.
-    fn after(
-        old: &str,
-        lines: &[&[(usize, usize)]],
-        edits: Vec<Edit>,
-    ) -> (Vec<Vec<(usize, usize)>>, Moved) {
+    /// Makes changes in a text whose lines have these tokens, and gives back what they have then.
+    fn after(old: &str, lines: &[&[(usize, usize)]], edits: Vec<Edit>) -> Vec<Vec<(usize, usize)>> {
         let text = EditorText::new(old);
         let of = text.copy();
         let own = |line: &&[(usize, usize)]| line.iter().map(|&(a, b)| token(a, b)).collect();
         let mut table = Table { of: of.clone(), lines: lines.iter().map(own).collect() };
         text.change(edits, None, None).unwrap();
-        let moved = moved(&text, &of, &text.copy());
-        table.follow(&moved, text.copy());
+        table.follow(&moves(&text, &of, &text.copy()), text.copy());
         assert_eq!(table.lines.len(), text.copy().lines());
         let plain = |line: &Line| line.iter().map(|token| (token.start, token.end)).collect();
-        (table.lines.iter().map(plain).collect(), moved)
+        table.lines.iter().map(plain).collect()
     }
 
     fn edit(bytes: Range<usize>, text: &str) -> Edit {
@@ -467,27 +530,86 @@ mod tests {
         // "ab cd ef", with "cd" and "ef" in colour.
         let line: &[(usize, usize)] = &[(3, 5), (6, 8)];
         let typed =
-            |at: usize, text: &str| after("ab cd ef\nx", &[line, &[]], vec![edit(at..at, text)]).0;
+            |at: usize, text: &str| after("ab cd ef\nx", &[line, &[]], vec![edit(at..at, text)]);
         assert_eq!(typed(0, "_")[0], [(4, 6), (7, 9)]);
         assert_eq!(typed(4, "_")[0], [(3, 6), (7, 9)], "within a word");
         assert_eq!(typed(8, "_")[0], [(3, 5), (6, 9)], "at its end");
-        let split = typed(5, "\n");
-        assert_eq!((&split[0][..], &split[1][..], split.len()), (&[(3, 5)][..], &[(1, 3)][..], 3));
-        let joined =
-            after("ab cd\nef gh\nx", &[&[(3, 5)], &[(3, 5)], &[(0, 1)]], vec![edit(5..6, "")]).0;
-        assert_eq!(joined, [vec![(3, 5), (8, 10)], vec![(0, 1)]]);
-        // The end of the text, and all of it.
-        assert_eq!(after("ab", &[&[(0, 2)]], vec![edit(0..2, "")]).0, [vec![]]);
+        assert_eq!(typed(3, "_")[0], [(4, 6), (7, 9)], "before it");
+        assert_eq!(typed(5, "\n"), [vec![(3, 5)], vec![(1, 3)], vec![]]);
+        assert_eq!(typed(4, "\n"), [vec![(3, 4)], vec![(0, 1), (2, 4)], vec![]]);
+        let two: &[&[(usize, usize)]] = &[&[(3, 5)], &[(3, 5)], &[(0, 1)]];
         assert_eq!(
-            after("ab\n", &[&[(0, 2)], &[]], vec![edit(3..3, "c")]).0,
-            [vec![(0, 2)], vec![]]
+            after("ab cd\nef gh\nx", two, vec![edit(5..6, "")]),
+            [vec![(3, 5), (8, 10)], vec![(0, 1)]]
         );
+        // The end of the text, and all of it.
+        assert_eq!(after("ab", &[&[(0, 2)]], vec![edit(0..2, "")]), [vec![]]);
+        assert_eq!(after("ab\n", &[&[(0, 2)], &[]], vec![edit(3..3, "c")]), [vec![(0, 2)], vec![]]);
     }
 
     #[test]
-    fn of_several_changes_all_between_is_changed() {
-        let old = "0\n1\n2\n3\n4\n5\n";
-        let (_, moved) = after(old, &[&[][..]; 7], vec![edit(2..2, "x\n"), edit(6..8, "")]);
-        assert_eq!((moved.from, moved.old_end, moved.new_end), (1, 5, 5));
+    fn between_two_carets_all_colours_stay() {
+        let old = "ab cd\nef gh\nij kl\nmn op\n";
+        let lines: &[&[(usize, usize)]] = &[&[(3, 5)], &[(3, 5)], &[(3, 5)], &[(3, 5)], &[]];
+        // At the first and the last, and two on one line.
+        let typed = after(old, lines, vec![edit(0..0, "xy"), edit(18..18, "x"), edit(21..21, "x")]);
+        assert_eq!(typed, [vec![(5, 7)], vec![(3, 5)], vec![(3, 5)], vec![(5, 7)], vec![]]);
+        let split = after(old, lines, vec![edit(0..0, "\n"), edit(12..12, "\n")]);
+        assert_eq!(
+            split,
+            [vec![], vec![(3, 5)], vec![(3, 5)], vec![], vec![(3, 5)], vec![(3, 5)], vec![]]
+        );
+    }
+
+    proptest! {
+        /// Words that nobody has touched keep their colours, wherever several carets type, and when that is undone.
+        #[test]
+        fn colours_go_with_their_words(
+            words in prop::collection::vec("[a-z]{1,4}[ \n]", 1..40),
+            typed in prop::collection::btree_map(0_usize..40, "[A-Z\n]{0,3}", 1..8),
+        ) {
+            let old: String = words.concat();
+            let text = EditorText::new(&old);
+            let of = text.copy();
+            // All words are in colour.
+            let own = |line: &str| -> Line {
+                let words = line.split(' ').filter(|word| !word.is_empty());
+                words.map(|word| {
+                    let start = word.as_ptr().addr().saturating_sub(line.as_ptr().addr());
+                    token(start, start.saturating_add(word.len()))
+                }).collect()
+            };
+            let mut table = Table { of: of.clone(), lines: old.split('\n').map(own).collect() };
+            let before = table.lines.clone();
+            // Behind the space after a word, so that no word is another.
+            let mut at = 0_usize;
+            let mut edits = Vec::new();
+            for (number, word) in words.iter().enumerate() {
+                at = at.saturating_add(word.len());
+                if let Some(new) = typed.get(&number) {
+                    edits.push(edit(at..at, &format!("{new} ")));
+                }
+            }
+            text.change(edits, None, None).unwrap();
+            let new = text.copy();
+            table.follow(&moves(&text, &of, &new), new.clone());
+            let colored = |table: &Table| -> Vec<String> {
+                let lines = table.lines.iter().enumerate();
+                let word = |(line, tokens): (usize, &Line)| {
+                    let start = line_of(&table.of, line).start;
+                    let part = |token: &Token| {
+                        table.of.part(start.saturating_add(token.start)..start.saturating_add(token.end))
+                    };
+                    tokens.iter().map(part).collect::<Vec<_>>()
+                };
+                lines.flat_map(word).collect()
+            };
+            let wanted: Vec<String> = words.iter().map(|word| word.trim_end().to_owned()).collect();
+            prop_assert_eq!(colored(&table), wanted);
+            let mut editor = paranoid_ui::Editor::<()>::showing(&text);
+            drop(editor.undo());
+            table.follow(&moves(&text, &new, &text.copy()), text.copy());
+            prop_assert_eq!(&table.lines, &before);
+        }
     }
 }

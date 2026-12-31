@@ -1,6 +1,7 @@
 //! A document as it is seen: its text, what it has to say, its search, and the line at the bottom with the menu. All that belongs to it and nothing
 //! that belongs to the window around it, so that it can be shown in another program's window and be the same there (docs/plan.md, section 9).
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use foresheet_changes::Change;
@@ -8,11 +9,12 @@ use foresheet_colors::Grammar;
 use foresheet_instance::Place;
 use paranoid_ui::{
     Button, Color, Column, Container, Editor, EditorPlace, EditorText, Family, FindBar, Finding,
-    Icon, Id, Indent, Key, Label, LineEnds, Menu, MenuItem, Modifiers, Panel, Row, Size, TextSize,
-    Ui, UiError,
+    Icon, Id, Indent, Key, Label, LineEnds, MOST_CARETS, Menu, MenuItem, Modifiers, Panel,
+    Response, Row, Selected, Size, TextSize, Ui, UiError,
 };
 use paranoid_ui_document::Encoding;
 
+use crate::carets::{Carets, Made, Past};
 use crate::changed::describe;
 use crate::colors::Language;
 use crate::file::{Act, File, FileId};
@@ -76,6 +78,9 @@ pub(crate) enum Do {
     OpenFind,
     Find(Finding),
     GoToLine,
+    Carets(Carets),
+    /// While something is looked for, all that is found; else the old text of a change.
+    AltEnter,
     /// Other lines are seen.
     Scrolled,
     Look(Look),
@@ -124,6 +129,9 @@ pub(crate) struct Pane {
     old: Old,
     /// The change whose old text is shown, by its number.
     pub(crate) shown: Option<usize>,
+    /// The bar for finding is open.
+    is_finding: Cell<bool>,
+    past: RefCell<Past>,
 }
 
 /// The old text of a change, below the text.
@@ -209,6 +217,8 @@ impl Pane {
             facts,
             old,
             shown,
+            is_finding: Cell::new(false),
+            past: RefCell::default(),
         })
     }
 
@@ -328,18 +338,73 @@ impl Pane {
     }
 
     pub(crate) fn tell_place(&self, ui: &mut Ui<Message>) -> Result<(), UiError> {
-        let (line, column) = ui.view(self.editor)?.line_and_column();
+        let editor = ui.view(self.editor)?;
+        let (line, column) = editor.line_and_column();
         let (line, column) = (line.saturating_add(1), column.saturating_add(1));
-        ui.set_text(self.place, &format!("Line {line}, column {column}"))
+        let all = editor.selections();
+        let many = if all.len() > 1 { format!("   {} carets", all.len()) } else { String::new() };
+        self.past.borrow_mut().note(editor.shared().number(), all);
+        ui.set_text(self.place, &format!("Line {line}, column {column}{many}"))
+    }
+
+    /// Makes several carets of one, or others of several. Says whether that would be too many.
+    pub(crate) fn make_carets(&self, ui: &mut Ui<Message>, what: Carets) -> Result<bool, UiError> {
+        let editor = ui.view(self.editor)?;
+        let (all, last) = (editor.selections(), editor.selection());
+        let text = editor.shared().copy();
+        let made = self.past.borrow_mut().make(what, &text, &all, &last);
+        if let Made::These(all) = &made {
+            ui.update_view(self.editor, |editor| editor.select_many(all))?;
+            ui.focus(self.editor)?;
+            self.tell_place(ui)?;
+        }
+        Ok(made == Made::TooMany)
+    }
+
+    /// Whether something is being looked for.
+    pub(crate) const fn is_finding(&self) -> bool {
+        self.is_finding.get()
+    }
+
+    /// Selects all that is found, and closes the bar. Says whether that would be too many.
+    pub(crate) fn select_found(&self, ui: &mut Ui<Message>) -> Result<bool, UiError> {
+        let count = ui.view(self.editor)?.found().1;
+        if count >= MOST_CARETS {
+            return Ok(true);
+        }
+        let start = ui.view(self.editor)?.selection();
+        let mut all: Vec<Selected> = Vec::with_capacity(count);
+        // The editor goes from one to the next, and after the last comes the first.
+        ui.update_view(self.editor, |editor| {
+            for _ in 0..count {
+                // Only the last step is to be seen.
+                drop(editor.find_next(true));
+                let found = editor.selection();
+                all.push(Selected { anchor: found.start, caret: found.end });
+            }
+            Response::none()
+        })?;
+        if count == 0 {
+            return Ok(false);
+        }
+        // Where the user was stays in sight.
+        let own = all.iter().position(|one| one.bytes() == start).unwrap_or(0);
+        all.rotate_left(own.saturating_add(1).checked_rem(count).unwrap_or(0));
+        self.find(ui, Finding::Close)?;
+        ui.update_view(self.editor, |editor| editor.select_many(&all))?;
+        self.tell_place(ui)?;
+        Ok(false)
     }
 
     pub(crate) fn open_find(&self, ui: &mut Ui<Message>) -> Result<(), UiError> {
+        self.is_finding.set(true);
         self.find.open(ui, self.editor)
     }
 
     pub(crate) fn find(&self, ui: &mut Ui<Message>, what: Finding) -> Result<(), UiError> {
         match what {
             Finding::Close => {
+                self.is_finding.set(false);
                 self.find.close(ui, self.editor)?;
                 ui.focus(self.editor)
             }
@@ -412,6 +477,7 @@ fn add_editor(
     let mut editor = Editor::showing(&file.text)
         .family(Family::Mono)
         .keeps_indent()
+        .many_carets()
         .indents_with(file.indent())
         .tab_width(look.tab)
         .max_bytes(crate::file::MOST)
@@ -516,6 +582,18 @@ fn language_menu(file: &File) -> Menu<Message> {
     menu
 }
 
+fn carets_menu(id: FileId) -> Menu<Message> {
+    let own = |label: &str, keys: &str, what| {
+        MenuItem::new(label, Message::Do(id, Do::Carets(what))).shortcut(keys)
+    };
+    Menu::new()
+        .item(own("Word, Then the Next Same", "Ctrl+D", Carets::Next))
+        .item(own("Leave This Out, Next Same", "Ctrl+K, Ctrl+D", Carets::Skip))
+        .item(own("All That Are the Same", "Ctrl+Shift+D", Carets::All))
+        .item(own("One for Each Selected Line", "Ctrl+Shift+L", Carets::Lines))
+        .item(own("Take Back the Last", "Ctrl+U", Carets::Back))
+}
+
 fn looks_menu(id: FileId, look: &Remembered) -> (Menu<Message>, Menu<Message>) {
     let own =
         |label: &str, keys: &str, what| MenuItem::new(label, Message::Do(id, what)).shortcut(keys);
@@ -585,6 +663,7 @@ fn menu(
         .separator()
         .item(own("Find and Replace\u{2026}", "Ctrl+F", Do::OpenFind))
         .item(own("Go to Line\u{2026}", "Ctrl+G", Do::GoToLine))
+        .item(MenuItem::submenu("Carets", carets_menu(id)))
         .separator()
         .item(own("Next Change", "Alt+Down", Do::Change(Which::Next)).enabled(has_changes))
         .item(own("Previous Change", "Alt+Up", Do::Change(Which::Last)).enabled(has_changes))
@@ -611,19 +690,27 @@ fn menu(
 pub(crate) fn key(key: Key, held: Modifiers) -> Option<Do> {
     match key {
         Key::Escape => Some(Do::Find(Finding::Close)),
+        Key::F(3) if held.alt => Some(Do::Carets(Carets::All)),
         Key::F(3) if held.shift => Some(Do::Find(Finding::Previous)),
         Key::F(3) => Some(Do::Find(Finding::Next)),
         Key::F(10) => Some(Do::Menu),
         Key::Down if held.alt => Some(Do::Change(Which::Next)),
         Key::Up if held.alt => Some(Do::Change(Which::Last)),
         Key::Backspace if held.alt => Some(Do::PutBack),
-        Key::Enter if held.alt => Some(Do::Change(Which::Here)),
+        Key::Enter if held.alt => Some(Do::AltEnter),
+
         Key::Char(sign) if held.ctrl && !held.alt && !held.logo => {
             match (sign.to_ascii_lowercase(), held.shift) {
                 ('s', false) => Some(Do::Save),
                 ('s', true) => Some(Do::SaveAs),
                 ('f' | 'h', false) => Some(Do::OpenFind),
                 ('g', false) => Some(Do::GoToLine),
+                ('d', false) => Some(Do::Carets(Carets::Next)),
+                // Xfce opens its application finder with Alt+F3.
+                ('d', true) => Some(Do::Carets(Carets::All)),
+                ('k', false) => Some(Do::Carets(Carets::Chord)),
+                ('l', true) => Some(Do::Carets(Carets::Lines)),
+                ('u', false) => Some(Do::Carets(Carets::Back)),
                 ('+' | '=', _) => Some(Do::Look(Look::Larger)),
                 ('-' | '_', _) => Some(Do::Look(Look::Smaller)),
                 ('0', false) => Some(Do::Look(Look::AsLargeAsOthers)),

@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 use foresheet_changes::{changes, lines};
 use foresheet_git::Known;
 use foresheet_instance::Reply;
-use paranoid_ui::{Edit, EditorText, Indent, KeepAlive, LineEnds, Proxy, TextCopy, Version};
+use paranoid_ui::{
+    Edit, EditorText, Indent, KeepAlive, LineEnds, MOST_CARETS, Proxy, TextCopy, Version,
+};
 use paranoid_ui_document::{
     Document, Encoding, FileText, FileVersion, Kept, Left, News, Over, ReadError, Recovery,
     RecoveryNews, SaveError, Saved, Watch, recovery_folder,
@@ -102,6 +104,8 @@ pub(crate) enum Notice {
     NotRead(String),
     /// Another tab has the file of that name.
     IsOpen(String),
+    /// More carets were asked for than there can be.
+    TooManyCarets,
     Recovered,
     NoRecovery(String),
 }
@@ -117,6 +121,8 @@ pub(crate) enum Act {
     SaveUtf8,
     SaveAs,
     Reload,
+    /// Opens the bar for that.
+    Replace,
     Dismiss,
 }
 
@@ -157,6 +163,12 @@ impl Notice {
             Self::IsOpen(name) => (
                 format!("Not saved: {name} is open in another tab."),
                 [("Another name", Act::SaveAs), dismiss],
+            ),
+            Self::TooManyCarets => (
+                format!(
+                    "More than {MOST_CARETS} carets are too many. Replace all of them instead."
+                ),
+                [("Replace\u{2026}", Act::Replace), dismiss],
             ),
             Self::Recovered => (
                 "This was not saved when Foresheet stopped the last time.".into(),
@@ -623,6 +635,11 @@ impl File {
         self.write(keep);
     }
 
+    pub(crate) fn too_many_carets(&mut self) {
+        // What is said about the file is more important.
+        self.notice.get_or_insert(Notice::TooManyCarets);
+    }
+
     pub(crate) fn is_open_elsewhere(&mut self, name: &str) {
         self.not_saved(Notice::IsOpen(name.into()));
     }
@@ -842,7 +859,7 @@ impl File {
             }
             // Redoing is the editor's: the program does it, and then nothing is unsaved.
             // And a new name is asked for by the program.
-            (Act::Redo | Act::SaveAs | Act::Dismiss, _) => self.notice = None,
+            (Act::Redo | Act::SaveAs | Act::Replace | Act::Dismiss, _) => self.notice = None,
             (Act::Reload, _) => {
                 self.notice = None;
                 self.reload();
