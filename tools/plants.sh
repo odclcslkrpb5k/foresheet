@@ -87,7 +87,7 @@ plant_carets_not_noted() { sed -i 's/self.past.borrow_mut().note(editor.shared()
 plant_found_not_selected() { sed -i 's/if !tab.pane.is_finding() {/if tab.pane.is_finding() {/' "$program"; }
 plant_between_carets_changed() { sed -i 's/^    Some(places)$/    Some(places).filter(|all| all.len() < 2)/' crates/app/src/colors.rs; }
 plant_all_words_marked() { sed -i 's/is_gone.saturating_mul(5) > letters(old)/is_gone.saturating_mul(3) > letters(old)/' crates/changes/src/words.rs; }
-plant_old_text_buttons_mixed() { sed -i 's/("Put Back", Do::PutBack)/("Put Back", Do::HideChange)/' crates/app/src/pane.rs; }
+plant_old_text_buttons_mixed() { sed -i 's/("Revert", Do::PutBack)/("Revert", Do::HideChange)/' crates/app/src/pane.rs; }
 plant_old_text_lost_by_typing() { sed -i 's/file.changed.old(change) == shown.old/file.changed.now(change) == shown.old/' crates/app/src/pane.rs; }
 plant_old_text_unreadable() { sed -i 's/contrast(behind(\*shade), text) >= FOR_LETTERS/contrast(behind(*shade), text) >= 1.0/' crates/app/src/look.rs; }
 plant_old_text_too_long() { sed -i 's/take(MOST_LINES)/take(MOST_LINES.saturating_mul(9))/' crates/app/src/pane.rs; }

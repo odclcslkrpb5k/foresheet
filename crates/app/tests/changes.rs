@@ -167,7 +167,7 @@ fn the_old_text_has_buttons_that_do_what_the_keys_do() {
     let (desk, _window) = open("buttons", "one\ntwo\nthree\n", "one\n2\nthree\n");
     let panel = Panel::new(&desk);
     panel.open(&desk);
-    // The first of them, under the second line: "Put Back".
+    // The first of them, under the second line: "Revert".
     desk.click((90, 95));
     panel.wait_until_closed(&desk);
     desk.ctrl('s');

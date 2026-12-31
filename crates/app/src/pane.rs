@@ -12,8 +12,8 @@ use foresheet_colors::Grammar;
 use foresheet_instance::Place;
 use paranoid_ui::{
     Button, Color, Container, Editor, EditorPlace, Family, FindBar, Finding, Icon, Id, Indent, Key,
-    Label, LineEnds, MOST_CARETS, Mark, Menu, MenuItem, Modifiers, Panel, Response, Row, Selected,
-    Size, TextBlock, TextSize, Ui, UiError,
+    Label, LineEnds, MOST_CARETS, Mark, Menu, MenuItem, Modifiers, Panel, Row, Selected, Size,
+    TextBlock, TextSize, Ui, UiError,
 };
 use paranoid_ui_document::Encoding;
 
@@ -37,7 +37,7 @@ const TO_COMPARE: Duration = Duration::from_millis(5);
 
 /// The buttons at the old text of a change, and what they do.
 const BESIDE_OLD: [(&str, Do); 4] = [
-    ("Put Back", Do::PutBack),
+    ("Revert", Do::PutBack),
     ("Previous", Do::Change(Which::Last)),
     ("Next", Do::Change(Which::Next)),
     ("Close", Do::HideChange),
@@ -428,25 +428,14 @@ impl Pane {
 
     /// Selects all that is found, and closes the bar. Says whether that would be too many.
     pub(crate) fn select_found(&self, ui: &mut Ui<Message>) -> Result<bool, UiError> {
-        let count = ui.view(self.editor)?.found().1;
-        if count >= MOST_CARETS {
-            return Ok(true);
+        let editor = ui.view(self.editor)?;
+        let (all, start) = (editor.found_all(), editor.selection());
+        let count = all.len();
+        if count == 0 || count >= MOST_CARETS {
+            return Ok(count > 0);
         }
-        let start = ui.view(self.editor)?.selection();
-        let mut all: Vec<Selected> = Vec::with_capacity(count);
-        // The editor goes from one to the next, and after the last comes the first.
-        ui.update_view(self.editor, |editor| {
-            for _ in 0..count {
-                // Only the last step is to be seen.
-                drop(editor.find_next(true));
-                let found = editor.selection();
-                all.push(Selected { anchor: found.start, caret: found.end });
-            }
-            Response::none()
-        })?;
-        if count == 0 {
-            return Ok(false);
-        }
+        let caret = |found: Range<usize>| Selected { anchor: found.start, caret: found.end };
+        let mut all: Vec<Selected> = all.into_iter().map(caret).collect();
         // Where the user was stays in sight.
         let own = all.iter().position(|one| one.bytes() == start).unwrap_or(0);
         all.rotate_left(own.saturating_add(1).checked_rem(count).unwrap_or(0));

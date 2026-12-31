@@ -70,11 +70,12 @@ window. `raise` takes only this program's own time. Tried by nobody yet.
 18. To be told when a window gets the keyboard, to look again at what may have changed meanwhile.
 19. What Tab does: a tab or spaces to the next stop, how wide a tab is, and selected lines in and out.
 20. ~~Files dropped on an editor.~~ `accept_drops_anywhere` (69ec038) does it, for all of the window.
-21. All that is found, as ranges.
+21. ~~All that is found, as ranges.~~ `found_all` (fd80182).
 22. **Saving and recovery from pieces.** `Document::save` and `Kept` take a `&str`: we put the text together, `encode` copies it, and the old file is read to compare. With 980 MB open in 2.8 GB, saving takes the program to 7.1. From
     `TextCopy::chunks`, encoded and written as they come, it would need next to nothing. Until then we refuse files for which there is not enough memory. The most useful of these.
 23. A recovery copy of what has changed since the last whole one. With 1 GB each pause of 2 s writes 1 GB.
 24. A watch that looks at size and time first, and reads only if those are others, if it does not do so already.
+25. The buttons of a block between two lines drawn as all others: amber while they are held, with bold words. And no empty line in a block without a text. Seen by the owner (2026-12-31).
 15. To be tried: **the first picture before the window is shown.** On the owner's desktop Foresheet asks for its window after 9 to 15 ms, the first picture is drawn some 50 ms later, and
     the server has read it after 35 more. Cartouche measured a window that has its picture as background before it is mapped, and that was its quickest. Every program would gain.
 
