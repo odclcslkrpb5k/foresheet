@@ -72,7 +72,7 @@ window. `raise` takes only this program's own time. Tried by nobody yet.
 20. ~~Files dropped on an editor.~~ `accept_drops_anywhere` (69ec038) does it, for all of the window.
 21. ~~All that is found, as ranges.~~ `found_all` (fd80182).
 22. ~~Saving and recovery from pieces.~~ 23. ~~A recovery copy of what has changed.~~ 24. ~~A watch that looks at size and time first.~~ Done (47b202f, 2026-12-31): a save of 980 MB takes no memory on top, where it took 4 GB.
-25. The buttons of a block between two lines drawn as all others: amber while they are held, with bold words. And no empty line in a block without a text. Seen by the owner (2026-12-31).
+25. ~~The buttons of a block between two lines drawn as all others, and no empty line in one without a text.~~ Done (60e92e8, 2027-01-01).
 15. To be tried: **the first picture before the window is shown.** On the owner's desktop Foresheet asks for its window after 9 to 15 ms, the first picture is drawn some 50 ms later, and
     the server has read it after 35 more. Cartouche measured a window that has its picture as background before it is mapped, and that was its quickest. Every program would gain.
 
