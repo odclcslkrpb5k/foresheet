@@ -96,3 +96,4 @@ plant_closed_window_ignored() { sed -i '/^            wanted.files.clear();/d; s
 plant_memory_not_asked() { sed -i 's/^const FOR_EACH_LINE: usize = 110;/const FOR_EACH_LINE: usize = 11;/' crates/app/src/memory.rs; }
 plant_too_long_is_cut() { sed -i 's/^pub(crate) const MOST: usize = 2 << 30;/pub(crate) const MOST: usize = 3 << 30;/' crates/app/src/file.rs; }
 plant_all_of_it_kept_each_time() { sed -i 's/let text = WithChanges { text: copy, since: TextCopy::changes_since };/let text = WithChanges { text: copy, since: |_: \&TextCopy, _: \&TextCopy| None };/' crates/app/src/file.rs; }
+plant_first_command_forgotten() { sed -i 's/comes.recv_timeout(patience).is_err()/comes.recv_timeout(patience).is_ok()/' "$program"; }

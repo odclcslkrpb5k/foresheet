@@ -137,6 +137,9 @@ wait for all of them, end them at Ctrl+C, and leave its `GIT_DIR` behind, by whi
 **Built** (2026-12-30) but for three things. Tabs without changes are not offered again after a crash. The differences to another program's text are not shown yet, only mine or theirs. SIGTERM ends the
 program without a last copy, so up to two seconds of typing are lost (ten without a pause); at the end of a session the X server goes, and then nothing is.
 
+**On a slow disk** (2027-01-01) all tests with a screen were run with each `fsync` held up by 250 ms, by `strace -f -e inject=fsync,fdatasync:delay_enter=250000`. That found a test that did not wait for the whole of a recovery copy, and a program
+that ended when its first file took longer than 10 s to read.
+
 **Unsaved** is a fact of the document: the text was changed, or its file is gone or not readable any more. The widget knows only the
 first. It decides the title, the question at closing, and recovery.
 

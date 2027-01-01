@@ -7,6 +7,7 @@ use std::num::NonZeroUsize;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -189,14 +190,15 @@ pub(crate) fn listen() -> Result<(), Failure> {
 
 fn hear(program: &Program<Message>, claim: Claim, paths: &SharedPaths) -> std::io::Result<()> {
     let (knocks, opens, late) = (program.proxy(), program.proxy(), program.proxy());
-    let (paths, is_first) = (Arc::clone(paths), Mutex::new(true));
+    let (came, comes) = channel();
+    let (paths, first) = (Arc::clone(paths), Mutex::new(Some(came)));
     serve(
         claim,
         move |knock| drop(knocks.send(Message::Knock(knock))),
         move |ask: Ask, reply| {
             // Held while the first reads, so that a second command does not open a file that is about to be recovered.
-            let mut is_first = match is_first.lock() {
-                Ok(is_first) => is_first,
+            let mut first = match first.lock() {
+                Ok(first) => first,
                 // One that reads has failed. What is left is offered the next time.
                 Err(poisoned) => poisoned.into_inner(),
             };
@@ -204,7 +206,9 @@ fn hear(program: &Program<Message>, claim: Claim, paths: &SharedPaths) -> std::i
             let command = Command { reply: Arc::new(reply), token };
             let mut wanted =
                 Wanted { new_window: ask.new_window, command: Some(command), ..Wanted::default() };
-            if std::mem::take(&mut *is_first) {
+            if let Some(came) = first.take() {
+                // If nobody waits for it any more, it came late, and is done all the same.
+                came.send(()).unwrap_or(());
                 let size = recovery_folder("foresheet").map_or(0, |folder| size_of_all(&folder));
                 tell_large(&mut wanted, "what was not saved", size, &opens);
                 wanted.recovered = recover(&opens);
@@ -214,10 +218,16 @@ fn hear(program: &Program<Message>, claim: Claim, paths: &SharedPaths) -> std::i
         },
     )?;
     let wait = move || {
-        thread::sleep(FIRST);
-        drop(late.send(Message::NobodyCame));
+        if nobody_came(&comes, FIRST) {
+            drop(late.send(Message::NobodyCame));
+        }
     };
     thread::Builder::new().name("first".into()).spawn(wait).map(drop)
+}
+
+/// Waits for the first command. Once it is there its files may take as long as they do: a disk can be slow.
+fn nobody_came(comes: &Receiver<()>, patience: Duration) -> bool {
+    comes.recv_timeout(patience).is_err()
 }
 
 /// Shows files and is asked by nobody.
@@ -1423,5 +1433,19 @@ impl Foresheet {
             let path = |file: &File| Some((file.id, file.path()?.to_owned()));
             *paths = self.files.values().filter_map(path).collect();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_that_was_asked_does_not_end_because_reading_takes_long() {
+        let (came, comes) = channel();
+        came.send(()).unwrap();
+        assert!(!nobody_came(&comes, Duration::ZERO));
+        let (_came, comes) = channel();
+        assert!(nobody_came(&comes, Duration::from_millis(1)));
     }
 }

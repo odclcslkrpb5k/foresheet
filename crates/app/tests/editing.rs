@@ -404,9 +404,10 @@ fn of_a_long_text_only_what_was_typed_is_kept_again() {
     let whole = fs::read(place("0.text")).unwrap();
     desk.types("y");
     wait_for("the change", || {
-        let size = fs::metadata(place("0.changes")).ok()?.len();
-        assert!(size < 1000, "{size} bytes for a letter");
-        (size > 0).then_some(())
+        let changes = fs::read(place("0.changes")).ok()?;
+        assert!(changes.len() < 1000, "{} bytes for a letter", changes.len());
+        // The file is there before what was typed is in it, and on a disk that is slow for a while.
+        changes.ends_with(b"\ny\n").then_some(())
     });
     let is_same = fs::read(place("0.text")).unwrap() == whole;
     assert!(is_same, "the whole text was written again");
@@ -418,5 +419,6 @@ fn of_a_long_text_only_what_was_typed_is_kept_again() {
     desk.focus(window.window);
     desk.ctrl('s');
     wait_until_unsaved(&desk, &window, false);
-    assert!(read(&desk).starts_with("xya line of it\n"));
+    let start: String = read(&desk).chars().take(20).collect();
+    assert_eq!(start, "xya line of it\na lin");
 }
