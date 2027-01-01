@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use paranoid_ui::{
     Accept, Column, EditorPlace, FrameNews, Id, Key, Label, Modifiers, Program, Size, TabBar,
-    TabId, Ui, UiError, Window, WindowId,
+    TabId, Ui, UiError, ViewAsked, Window, WindowId,
 };
 
 use crate::dropped;
@@ -22,6 +22,8 @@ const SIZE: Size = Size::new(900, 650);
 pub(crate) struct Frame {
     pub(crate) bar: Id<TabBar<Message>>,
     /// Says which large file is being read.
+    /// The bar is in it alone. A bar shows itself again at each change of a tab, and this stays hidden.
+    top: Id<Column>,
     reads: Id<Label>,
     pages: Id<Column>,
 }
@@ -35,11 +37,17 @@ pub(crate) struct Tab {
 }
 
 impl Frame {
+    /// Opens a window, or a view in that of the program that has asked for it.
     pub(crate) fn open(
         program: &mut Program<Message>,
         look: &Remembered,
+        asked: Option<&ViewAsked>,
     ) -> Result<(WindowId, Self), UiError> {
         let window = Window::new("Foresheet").size(SIZE);
+        let window = match asked {
+            Some(asked) => window.in_host(asked),
+            None => window,
+        };
         let window =
             window.on_close(Message::Around(Around::CloseWindow)).on_closed(Message::WindowClosed);
         let window = window.on_focused(Message::Focused);
@@ -64,14 +72,23 @@ impl Frame {
                 .on_move(|tab, _| Message::Selected(tab))
                 .on_leave(Message::TabOut)
                 .on_arrive(Message::TabCame);
-            let bar = ui.add(ui.root(), bar)?;
+            let top = ui.add(ui.root(), Column::new())?;
+            let bar = ui.add(top, bar)?;
             let reads = ui.add(ui.root(), Label::new(""))?;
             ui.set_visible(reads, false)?;
             let pages = ui.add_expanding(ui.root(), Column::new())?;
-            Ok(Self { bar, reads, pages })
+            let frame = Self { bar, top, reads, pages };
+            frame.set_bare(ui, asked.is_some())?;
+            Ok(frame)
         })?;
         // Only a window that follows a closed one does not open.
         opened.ok_or(UiError::Gone)
+    }
+
+    /// In another program's window there is a document and nothing around it. When that program is gone, this is a window like all others.
+    pub(crate) fn set_bare(&self, ui: &mut Ui<Message>, is_bare: bool) -> Result<(), UiError> {
+        ui.set_margin(if is_bare { 0 } else { ui.theme().panel_padding });
+        ui.set_visible(self.top, !is_bare)
     }
 
     /// Adds a tab for a file, before the one of that number or at the end.

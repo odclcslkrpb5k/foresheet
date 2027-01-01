@@ -1,11 +1,13 @@
 //! The program that has the windows: which files are open, in which tabs, and who waits for them.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::env;
 use std::fs;
 use std::num::NonZeroUsize;
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::process::{self, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
@@ -16,8 +18,8 @@ use foresheet_git::Follower;
 use foresheet_instance::{Ask, Claim, Home, Knock, Place, Reply, Target, leave_session, serve};
 use paranoid_ui::{
     App, Button, Color, Dialog, Editor, EditorPlace, Entry, FileAnswer, FileDialog, FileEvent,
-    FileRequest, Finding, Got, Id, KeepAlive, Label, Options, Program, Proxy, Row, TabId, UiError,
-    Window, WindowId, run,
+    FileRequest, Finding, Got, HostNews, Id, KeepAlive, Label, Options, Program, Proxy, Row, TabId,
+    UiError, ViewAsked, Window, WindowId, run,
 };
 use paranoid_ui_document::{Found, recovery_folder};
 
@@ -46,6 +48,10 @@ pub(crate) enum Message {
     Open(Arc<Mutex<Option<Wanted>>>),
     /// No command came.
     NobodyCame,
+    /// Another program wants to show a file in its window.
+    Show(ViewAsked),
+    /// That file, read, or why it is not. Taken out by whoever handles it.
+    Showing(Arc<Showing>),
     File(FileId, About),
     /// Something is to be done with a document.
     Do(FileId, Do),
@@ -136,6 +142,12 @@ enum What {
     IsOpen(FileId),
 }
 
+/// A file for another program's window, as a thread has read it.
+pub(crate) struct Showing {
+    asked: ViewAsked,
+    read: Mutex<Option<Result<Loaded, String>>>,
+}
+
 type SharedPaths = Arc<Mutex<Paths>>;
 
 /// What the dialog that is open asks for.
@@ -152,6 +164,8 @@ struct Foresheet {
     tabs: Vec<Tab>,
     paths: SharedPaths,
     windows: BTreeMap<WindowId, Frame>,
+    /// Those of them that are shown in another program's window.
+    views: BTreeSet<WindowId>,
     look: Remembered,
     /// Hears of commits. Without it they are noticed when a file is opened.
     follower: Option<Follower>,
@@ -260,6 +274,40 @@ pub(crate) fn alone(targets: Vec<Target>, until_shown: Option<Steps>) -> Result<
     Err(failed.join("\n").into())
 }
 
+/// Shows files in the window of another program, which has given us this line (docs/plan.md, section 9). It is a program of its own, beside the one that commands ask.
+pub(crate) fn embedded(line: OwnedFd) -> Result<(), Failure> {
+    // The host's terminal is not ours, and what is unsaved outlives the host.
+    leave_session();
+    run(Options::new("foresheet"), |program| {
+        program.serve(line, Message::Show);
+        Ok(Foresheet::new(program))
+    })?;
+    Ok(())
+}
+
+/// Reads a file to be shown in another program's window. If it was not saved the last time, that is what is shown.
+fn read_one(path: &Path, proxy: &Proxy<Message>) -> Result<Loaded, String> {
+    let found = recovery_folder("foresheet").and_then(|folder| Found::look(&folder, MOST).ok());
+    let mut left = found.map(|found| found.left).unwrap_or_default().into_iter();
+    // The others stay where they are, for the next start of a program with windows.
+    let own = left.find(|left| left.kept.path.as_ref().is_some_and(|own| is_same(own, path)));
+    drop(left);
+    if let Some(loaded) = own.and_then(|own| Loaded::recover(own, proxy)) {
+        return Ok(loaded);
+    }
+    Loaded::read(path, false, proxy).map_err(|why| why.to_string())
+}
+
+/// Opens files as a command does, in the program that has the windows.
+fn open_outside(paths: Vec<PathBuf>) {
+    let Ok(program) = env::current_exe() else { return };
+    let mut command = process::Command::new(program);
+    command.arg("--").args(paths).stdin(Stdio::null()).stdout(Stdio::null());
+    // It has to be waited for, or it stays as a dead process.
+    let wait = move || drop(command.status());
+    drop(thread::Builder::new().name("outside".into()).spawn(wait));
+}
+
 /// What was not saved when a program stopped. For a thread that may wait.
 fn recover(proxy: &Proxy<Message>) -> Vec<Loaded> {
     let found = recovery_folder("foresheet").and_then(|folder| Found::look(&folder, MOST).ok());
@@ -357,6 +405,12 @@ impl App for Foresheet {
                 self.first = None;
             }
             Message::NobodyCame => self.first = None,
+            Message::Show(asked) => self.show(program, asked)?,
+            Message::Showing(read) => {
+                if let Some(loaded) = read.read.lock().ok().and_then(|mut read| read.take()) {
+                    self.showing(program, &read.asked, loaded)?;
+                }
+            }
             Message::File(id, about) => self.heard(program, id, about)?,
             Message::Do(id, what) => self.act(program, id, what)?,
             Message::Key(what) => {
@@ -387,7 +441,7 @@ impl App for Foresheet {
             Message::Go => self.go(program)?,
             Message::WindowClosed => {
                 if let Some(window) = from {
-                    self.windows.remove(&window);
+                    self.window_closed(program, window)?;
                 }
             }
             Message::Nothing => {}
@@ -425,6 +479,9 @@ impl App for Foresheet {
                 }
             }
             Message::Sent => {
+                if let Some(window) = from {
+                    self.dress(program, window)?;
+                }
                 if let Some(steps) = &mut self.until_shown {
                     steps.done("drawn");
                 }
@@ -462,6 +519,7 @@ impl Foresheet {
             tabs: Vec::new(),
             paths: SharedPaths::default(),
             windows: BTreeMap::new(),
+            views: BTreeSet::new(),
             look: Remembered::load(),
             follower: Follower::new(move |folders| drop(proxy.send(Message::Git(folders.into()))))
                 .ok(),
@@ -495,6 +553,14 @@ impl Foresheet {
     fn tell(&self, program: &mut Program<Message>, id: FileId) -> Result<(), UiError> {
         if let (Some((tab, frame, ui)), Some(file)) = (self.at(program, id), self.files.get(&id)) {
             frame.tell(ui, tab, file)?;
+        }
+        if let (Some(tab), Some(file)) = (self.tab_of(id), self.files.get(&id)) {
+            // For a window of ours this does nothing. What was said last decides what becomes of a view whose host is gone.
+            let window = tab.window;
+            program.tell_host(window, HostNews::Unsaved(file.is_unsaved()));
+            if let Some(path) = file.path() {
+                program.tell_host(window, HostNews::File(path.to_owned()));
+            }
         }
         Ok(())
     }
@@ -645,6 +711,103 @@ impl Foresheet {
         Ok(())
     }
 
+    /// Another program wants to show a file in its window.
+    fn show(&mut self, program: &mut Program<Message>, asked: ViewAsked) -> Result<(), UiError> {
+        let known = self
+            .files
+            .values()
+            .find(|file| file.path().is_some_and(|path| is_same(path, &asked.path)));
+        if let Some(tab) = known.and_then(|file| self.tab_of(file.id)) {
+            // One document has one place.
+            let (window, tab) = (tab.window, tab.id);
+            program.asked_by(asked.token.as_deref());
+            if let Some((frame, ui)) = self.windows.get(&window).zip(program.window(window)) {
+                ui.select_tab(frame.bar, tab)?;
+            }
+            program.raise(window);
+            program.shown_elsewhere(&asked);
+            return Ok(());
+        }
+        let proxy = self.proxy.clone();
+        let host = asked.clone();
+        let read = move || {
+            let read = read_one(&asked.path, &proxy);
+            let read = Showing { asked, read: Mutex::new(Some(read)) };
+            drop(proxy.send(Message::Showing(Arc::new(read))));
+        };
+        if let Err(why) = thread::Builder::new().name("show".into()).spawn(read) {
+            program.refuse(&host, why.to_string());
+        }
+        Ok(())
+    }
+
+    /// It was read, or not.
+    fn showing(
+        &mut self,
+        program: &mut Program<Message>,
+        asked: &ViewAsked,
+        read: Result<Loaded, String>,
+    ) -> Result<(), UiError> {
+        let loaded = match read {
+            Ok(loaded) => loaded,
+            Err(why) => {
+                program.refuse(asked, why);
+                return Ok(());
+            }
+        };
+        // If the host is gone meanwhile, nobody wants it.
+        let (window, frame) = match Frame::open(program, &self.look, Some(asked)) {
+            Ok(opened) => opened,
+            Err(UiError::Gone) => return Ok(()),
+            Err(why) => return Err(why),
+        };
+        self.windows.insert(window, frame);
+        self.views.insert(window);
+        let id = loaded.id;
+        self.add(program, loaded, Some(window))?;
+        let number = |number: u32| NonZeroUsize::new(usize::try_from(number).ok()?);
+        let place = asked.line.and_then(|(line, column)| {
+            Some(Place { line: number(line)?, column: number(column).unwrap_or(NonZeroUsize::MIN) })
+        });
+        if let (Some(place), Some((tab, _, ui))) = (place, self.at(program, id)) {
+            go_to(ui, tab.pane.editor, place)?;
+        }
+        Ok(())
+    }
+
+    /// Gives a view whose host is gone what a window of ours has. Nothing tells of it, and the window then has a first picture (docs/toolkit-needs.md, 26).
+    fn dress(&mut self, program: &mut Program<Message>, window: WindowId) -> Result<(), UiError> {
+        if program.is_in_host(window) || !self.views.remove(&window) {
+            return Ok(());
+        }
+        if let Some((frame, ui)) = self.windows.get(&window).zip(program.window(window)) {
+            frame.set_bare(ui, false)?;
+        }
+        Ok(())
+    }
+
+    /// A window has gone. One of ours asks before, and has no files any more. A host may close a view with its file, and never one that is not saved.
+    fn window_closed(
+        &mut self,
+        program: &mut Program<Message>,
+        window: WindowId,
+    ) -> Result<(), UiError> {
+        self.windows.remove(&window);
+        self.views.remove(&window);
+        let (gone, tabs) =
+            std::mem::take(&mut self.tabs).into_iter().partition(|tab| tab.window == window);
+        self.tabs = tabs;
+        let gone: Vec<Tab> = gone;
+        for id in gone.into_iter().map(|tab| tab.pane.file) {
+            if self.files.get(&id).is_some_and(File::is_unsaved) {
+                self.put(program, id, None, None)?;
+            } else {
+                self.close(program, id)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Does something with a window, or with what is seen in it.
     fn around(
         &mut self,
@@ -653,6 +816,10 @@ impl Foresheet {
         what: Around,
     ) -> Result<(), UiError> {
         let seen = self.seen_in(program, window);
+        if program.is_in_host(window) && !matches!(what, Around::Open | Around::CloseWindow) {
+            // All else around a document is the host's.
+            return Ok(());
+        }
         match what {
             Around::New => {
                 let loaded = Loaded::untitled(&self.proxy);
@@ -752,6 +919,7 @@ impl Foresheet {
     }
 
     fn open_menu(&self, program: &mut Program<Message>, id: FileId) -> Result<(), UiError> {
+        let is_in_host = self.tab_of(id).is_some_and(|tab| program.is_in_host(tab.window));
         let (Some((tab, _, ui)), Some(file)) = (self.at(program, id), self.files.get(&id)) else {
             return Ok(());
         };
@@ -760,7 +928,8 @@ impl Foresheet {
             has_several_tabs: own.count() > 1,
             has_unsaved: self.files.values().any(File::is_unsaved),
         };
-        tab.pane.open_menu(ui, file, &self.look, Some(window))
+        let window = (!is_in_host).then_some(window);
+        tab.pane.open_menu(ui, file, &self.look, window)
     }
 
     fn make_carets(
@@ -994,7 +1163,14 @@ impl Foresheet {
         }
         self.asks = None;
         match (answer, what) {
-            (FileAnswer::Open(paths), AsksFor::Files) => self.open_paths(paths, Vec::new(), None),
+            (FileAnswer::Open(paths), AsksFor::Files) => {
+                if self.last_used(program).is_some() {
+                    self.open_paths(paths, Vec::new(), None);
+                } else {
+                    // There are only views in another program's windows.
+                    open_outside(paths);
+                }
+            }
             (FileAnswer::Save { path, replaces }, AsksFor::NameOf(id)) => {
                 let other = self.files.values().find(|file| {
                     file.id != id && file.path().is_some_and(|known| is_same(known, &path))
@@ -1096,7 +1272,7 @@ impl Foresheet {
             let window = if let Some(window) = own {
                 window
             } else {
-                let (window, frame) = Frame::open(program, &self.look)?;
+                let (window, frame) = Frame::open(program, &self.look, None)?;
                 self.windows.insert(window, frame);
                 window
             };
@@ -1250,8 +1426,10 @@ impl Foresheet {
 
     /// The window with documents that was used last. A question to the user may have been used later.
     fn last_used(&self, program: &Program<Message>) -> Option<WindowId> {
+        // A view in another program's window has one document and no room for others.
+        let is_own = |window: &WindowId| !program.is_in_host(*window);
         let last = program.last_used().filter(|window| self.windows.contains_key(window));
-        last.or_else(|| self.windows.keys().next_back().copied())
+        last.filter(is_own).or_else(|| self.windows.keys().copied().rfind(is_own))
     }
 
     /// Adds a file to a window, or to a new one, and gives back which.
@@ -1283,7 +1461,7 @@ impl Foresheet {
         let (window, before) = if let Some(known) = known {
             known
         } else {
-            let (window, frame) = Frame::open(program, &self.look)?;
+            let (window, frame) = Frame::open(program, &self.look, None)?;
             self.windows.insert(window, frame);
             (window, usize::MAX)
         };

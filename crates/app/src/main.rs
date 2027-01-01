@@ -23,6 +23,7 @@ use std::ffi::OsString;
 use std::io::{self, Write as _};
 use std::process::ExitCode;
 
+use paranoid_ui::take_line;
 use steps::Steps;
 
 const USAGE: &str = "\
@@ -92,6 +93,13 @@ fn main() -> ExitCode {
     let mut words = env::args_os().skip(1).peekable();
     let done = if words.next_if(|word| word == command::LISTEN).is_some() {
         program::listen()
+    } else if words.next_if(|word| word == "--embedded").is_some() {
+        // Before there is a thread, or a program that this one starts would have the line too.
+        match take_line() {
+            Ok(Some(line)) => program::embedded(line),
+            Ok(None) => Err("--embedded is for programs that show this one in their window".into()),
+            Err(why) => Err(why.into()),
+        }
     } else if words.next_if(|word| word == "--help").is_some() {
         drop(writeln!(io::stdout(), "{USAGE}"));
         Ok(())

@@ -11,11 +11,13 @@ foresheet-instance 2
 foresheet-instance::ask 4
 foresheet-instance::serve 3
 foresheet-instance::target 7
+foresheet-probe::bin/foresheet-host 0
 foresheet-probe::bin/foresheet-probe 2
 foresheet-probe::screen 2
 foresheet::bin/foresheet 30
 foresheet::changes 7
 foresheet::cli 5
 foresheet::editing 22
+foresheet::embedded 6
 foresheet::looks 8
 foresheet::one_program 9

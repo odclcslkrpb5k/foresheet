@@ -328,8 +328,20 @@ the status bar shows is to be changed there: encoding, line ends, indentation.
 | the text, the notice above it, finding, the status bar with the menu | tabs, title, closing, which files are open |
 | save, save as, reload, find, go to line, how it is shown | new, open, recent files, save all, moving and closing tabs and windows |
 
-A pane is built in any container of any window, and its messages name the file and not a window. Its menu without the window's part is whole (test). Nothing of embedding is built: Chase gives a forme a file that it
-can only read, and has no formes that edit in its first version. Either that grows, or a host links the pane. Tabs are there with one file too, or no tab could be dropped on them.
+A pane is built in any container of any window, and its messages name the file and not a window. Its menu without the window's part is whole (test). Tabs are there with one file too, or no tab could be dropped on them.
+
+**In another program's window** (owner, 2027-01-01; begun, not for daily use). The contract is paranoid-ui's `docs/embedding.md`. A host starts `foresheet --embedded` with a line as its standard input, and a
+document is shown there as one more window of ours, with nothing around it.
+
+- **It is a program of its own, beside the one that commands ask,** until the toolkit has a door to hand the line in at. So a file can be open in both, as in any two programs: each sees that the other wrote.
+- **What is unsaved outlives the host:** the view becomes a window of ours, with its tabs (test, with a host that is killed). That rests on what was last said of `Unsaved`, which is said with the title, at each change. If that
+  were wrong, the view would be closed, and a file that is not saved and loses its window gets another (tried by a planted bug).
+- **What was not saved the last time** is shown if it is the file that was asked for. All else stays for the next start with windows.
+- **No file is opened in a view.** Ctrl+O there opens in a window of ours, until the toolkit can ask the host.
+- **Not there yet:** the question "save?" when the host wants to close what is unsaved (it stays open meanwhile), dragging, input methods, moving a view. They are steps 3 and 4 of the toolkit's.
+- The entry by which a host finds us is not installed before that.
+
+`foresheet-host`, in `crates/probe`, is the host of the tests.
 
 The bar at the bottom: line and column, carets, encoding, line ends, indentation, branch, and why something is not there. In lines over 64 KiB the
 column is shown as "far".
@@ -384,7 +396,7 @@ From the standard's Rust starter: exact pins, offline gate in a container, plant
 | `colors` | what the parts of a program's text are, by grammars. No thread, no window |
 | `instance` | the command's side, the lock, the socket and its messages. Fuzzed |
 | `colours` | grammars, on a thread |
-| `probe` | measures editors from outside. Given to nobody |
+| `probe` | measures editors from outside, and shows ours in a window of its own. For tests, given to nobody |
 
 Tests drive the program through `Ui` without a display. Under Xvfb, with a window manager: tabs between windows, two starts at once, a stopped
 program, kill, SIGTERM, a lost X server, a full disk, other programs' writes, commits made elsewhere.
