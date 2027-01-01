@@ -17,8 +17,8 @@ foresheet-colors = { path = "crates/colors" }
 foresheet-git = { path = "crates/git" }
 foresheet-instance = { path = "crates/instance" }
 # Windows, the editor, and reading files. Both from one commit.
-paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "fd801824311e258f4082161e3f2911a12b4532ef" }
-paranoid-ui-document = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "fd801824311e258f4082161e3f2911a12b4532ef" }
+paranoid-ui = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "47b202f841a8bde8be1b9cedca58c9747954eb99" }
+paranoid-ui-document = { git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "47b202f841a8bde8be1b9cedca58c9747954eb99" }
 # System calls as safe functions: who is on the other end of a socket, and a session of one's own. The version that paranoid-ui has.
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "event", "fs", "net", "pipe", "process"] }
 # The X protocol, for the probe that measures editors from outside. The version that paranoid-ui has.

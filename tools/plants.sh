@@ -51,7 +51,7 @@ plant_terminal_kept() { sed -i 's/^    leave_session();/    if false {\n        
 plant_same_file_twice() { sed -i 's/^    one == other || file(one)/    one == other \&\& file(one)/' crates/app/src/program.rs; }
 plant_two_programs() { sed -i 's/match lock.try_lock() {/match lock.try_lock_shared() {/' crates/instance/src/place.rs; }
 plant_others_can_write() { sed -i 's/& 0o022 == 0/\& 0o400 != 0/' crates/instance/src/place.rs; }
-plant_saved_over_theirs() { sed -i 's/let result = document.save(&copy.to_string(), encoding, over);/let over = if over == Over::Nothing { over } else { Over::Whatever };\n                &/' crates/app/src/file.rs; }
+plant_saved_over_theirs() { sed -i 's/let result = document.save(&copy, encoding, over);/let over = if over == Over::Nothing { over } else { Over::Whatever };\n                &/' crates/app/src/file.rs; }
 plant_closed_without_asking() { sed -i 's/^        if unsaved.is_empty() {/        if unsaved.len() < 9 {/' "$program"; }
 plant_gone_is_no_loss() { sed -i 's/self.text.is_changed() || is_other || self.disk == Disk::Gone/self.text.is_changed() || is_other/' crates/app/src/file.rs; }
 plant_going_back_saves() { sed -i 's/^        if self.disk == Disk::HasLater {/        if self.closes \&\& self.disk == Disk::HasLater {/' crates/app/src/file.rs; }
@@ -93,5 +93,6 @@ plant_old_text_unreadable() { sed -i 's/contrast(behind(\*shade), text) >= FOR_L
 plant_old_text_too_long() { sed -i 's/take(MOST_LINES)/take(MOST_LINES.saturating_mul(9))/' crates/app/src/pane.rs; }
 plant_large_file_without_window() { sed -i 's/^const LARGE: u64 = 8 << 20;/const LARGE: u64 = 8 << 40;/' "$program"; }
 plant_closed_window_ignored() { sed -i '/^            wanted.files.clear();/d; s/wanted.is_given_up = true;/wanted.is_given_up = wanted.files.is_empty();/' "$program"; }
-plant_memory_not_asked() { sed -i 's/bytes > SMALL \&\& need > \*free/bytes > SMALL \&\& bytes > *free/' crates/app/src/memory.rs; }
+plant_memory_not_asked() { sed -i 's/^const FOR_EACH_LINE: usize = 110;/const FOR_EACH_LINE: usize = 11;/' crates/app/src/memory.rs; }
 plant_too_long_is_cut() { sed -i 's/^pub(crate) const MOST: usize = 2 << 30;/pub(crate) const MOST: usize = 3 << 30;/' crates/app/src/file.rs; }
+plant_all_of_it_kept_each_time() { sed -i 's/let text = WithChanges { text: copy, since: TextCopy::changes_since };/let text = WithChanges { text: copy, since: |_: \&TextCopy, _: \&TextCopy| None };/' crates/app/src/file.rs; }

@@ -394,3 +394,29 @@ fn who_closes_the_window_that_waits_wants_the_file_no_more() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(desk.windows(), []);
 }
+
+#[test]
+fn of_a_long_text_only_what_was_typed_is_kept_again() {
+    let (desk, window) = open("kept-again", &"a line of it\n".repeat(200_000));
+    let place = |name: &str| desk.path(&format!(".local/state/foresheet/recovery/{name}"));
+    desk.types("x");
+    wait_for("the whole text", || fs::exists(place("0.text")).unwrap().then_some(()));
+    let whole = fs::read(place("0.text")).unwrap();
+    desk.types("y");
+    wait_for("the change", || {
+        let size = fs::metadata(place("0.changes")).ok()?.len();
+        assert!(size < 1000, "{size} bytes for a letter");
+        (size > 0).then_some(())
+    });
+    let is_same = fs::read(place("0.text")).unwrap() == whole;
+    assert!(is_same, "the whole text was written again");
+    // And both letters come back.
+    signal(window.program, Signal::KILL);
+    wait_for("its end", || desk.windows().is_empty().then_some(()));
+    desk.asks(&[]);
+    let window = desk.wait_for(&["/a.txt"]).remove(0);
+    desk.focus(window.window);
+    desk.ctrl('s');
+    wait_until_unsaved(&desk, &window, false);
+    assert!(read(&desk).starts_with("xya line of it\n"));
+}

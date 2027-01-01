@@ -17,7 +17,7 @@ use paranoid_ui::{
 };
 use paranoid_ui_document::{
     Document, Encoding, FileText, FileVersion, Kept, Left, News, Over, ReadError, Recovery,
-    RecoveryNews, SaveError, Saved, Watch, recovery_folder,
+    RecoveryNews, SaveError, Saved, Watch, WithChanges, recovery_folder,
 };
 
 use crate::changed::{Changed, Marks};
@@ -584,18 +584,23 @@ impl File {
         }
     }
 
-    /// What is not saved, to be put together on another thread.
-    fn kept(&self) -> impl FnOnce() -> Kept + Send + use<> {
+    /// What is not saved.
+    fn kept(&self) -> Kept<WithChanges<TextCopy>> {
         let (path, copy) = (self.path().map(Path::to_owned), self.text.copy());
         let (encoding, over) = (self.encoding, self.made_from());
-        move || Kept { path, encoding, over, text: copy.to_string() }
+        // Of a long text only what has changed since the last copy is written.
+        let text = WithChanges { text: copy, since: TextCopy::changes_since };
+        Kept { path, encoding, over, text }
     }
 
     fn keep_copy(&self) {
         if let Some(recovery) = &self.recovery
             && self.is_unsaved()
         {
-            recovery.keep(self.kept());
+            recovery.keep({
+                let kept = self.kept();
+                move || kept
+            });
         }
     }
 
@@ -605,7 +610,7 @@ impl File {
             && self.is_unsaved()
         {
             // There is nobody left to tell. The copy before it is still there.
-            drop(recovery.keep_now(self.kept()()));
+            drop(recovery.keep_now(self.kept()));
         }
     }
 
@@ -613,7 +618,10 @@ impl File {
     fn wait_for_copy(&mut self, keep: impl Fn() -> KeepAlive) {
         self.make_recovery();
         if let Some(recovery) = &self.recovery {
-            self.saving = Saving::WaitsForCopy(recovery.keep(self.kept()));
+            self.saving = Saving::WaitsForCopy(recovery.keep({
+                let kept = self.kept();
+                move || kept
+            }));
         } else {
             self.saving = Saving::No;
             self.write_now(keep, true);
@@ -718,7 +726,7 @@ impl File {
             let about = if !has_copy && document.in_place().is_ok_and(|why| why.is_some()) {
                 About::InPlace
             } else {
-                let result = document.save(&copy.to_string(), encoding, over);
+                let result = document.save(&copy, encoding, over);
                 let is_other = matches!(result, Err(SaveError::Changed | SaveError::Exists));
                 let theirs = if is_other { document.read(None).ok().map(Arc::new) } else { None };
                 About::Saved(Arc::new(Done { version: copy.version(), encoding, result, theirs }))

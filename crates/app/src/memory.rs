@@ -3,12 +3,9 @@
 
 use std::fs;
 
-/// Files up to this size are opened without asking, in bytes: they need less than a browser's page.
-const SMALL: usize = 64 << 20;
-
-/// What a file needs while it is saved, which is the most: so many times its size, and so many bytes for each line. Measured with 980 MB in 20 million lines: 7.1 GB
-/// (2026-12-31).
-const FOR_EACH_BYTE: usize = 5;
+/// What a file needs while it is opened, which is the most: so many times its size, and so many bytes for each line. Measured with 50 million empty lines, with 980 MB in 20
+/// million and with 500 MB in one: twice the size, and 95 to 98 for a line (2027-01-01). Here is some more, as what another program writes to it has to have room too.
+const FOR_EACH_BYTE: usize = 3;
 const FOR_EACH_LINE: usize = 110;
 
 /// What the system could give without taking it from another program, in bytes. None if it does not say.
@@ -26,12 +23,8 @@ fn parse(text: &str) -> Option<usize> {
 pub(crate) fn refuse(bytes: usize, lines: usize, free: Option<usize>) -> Option<String> {
     let need =
         bytes.saturating_mul(FOR_EACH_BYTE).saturating_add(lines.saturating_mul(FOR_EACH_LINE));
-    let free = free.filter(|free| bytes > SMALL && need > *free)?;
-    Some(format!(
-        "to edit and save it takes {} of memory, and {} are free",
-        in_words(need),
-        in_words(free)
-    ))
+    let free = free.filter(|free| need > *free)?;
+    Some(format!("to open it takes {} of memory, and {} are free", in_words(need), in_words(free)))
 }
 
 /// A size as people say it.
@@ -61,13 +54,13 @@ mod tests {
     fn a_file_that_would_take_all_memory_is_refused() {
         let gigabytes = |count: usize| count.saturating_mul(1_000_000_000);
         let (bytes, lines) = (gigabytes(1), 20_000_000);
-        assert_eq!(refuse(bytes, lines, Some(gigabytes(8))), None);
-        let why = refuse(bytes, lines, Some(gigabytes(6))).unwrap();
-        assert_eq!(why, "to edit and save it takes 7.2 GB of memory, and 6.0 GB are free");
-        // Nothing but ends of lines: each takes as much as a line of text.
-        assert!(refuse(SMALL + 1, SMALL + 1, Some(gigabytes(7))).is_some());
-        // What is small is opened whatever is said, and so is all if nothing is.
-        assert_eq!((refuse(SMALL, SMALL, Some(1)), refuse(bytes, lines, None)), (None, None));
+        assert_eq!(refuse(bytes, lines, Some(gigabytes(6))), None);
+        let why = refuse(bytes, lines, Some(gigabytes(5))).unwrap();
+        assert_eq!(why, "to open it takes 5.2 GB of memory, and 5.0 GB are free");
+        // No large file, but nothing except ends of lines: 50 MB of them took 4.9 GB.
+        assert!(refuse(50_000_000, 50_000_000, Some(gigabytes(5))).is_some());
+        // If the system does not say what is free, all is opened.
+        assert_eq!(refuse(bytes, lines, None), None);
     }
 
     #[test]
