@@ -333,15 +333,16 @@ A pane is built in any container of any window, and its messages name the file a
 **In another program's window** (owner, 2027-01-01). The contract is paranoid-ui's `docs/embedding.md`. A host starts `foresheet --embedded` with a line as its standard input, and a
 document is shown there as one more window of ours, with nothing around it.
 
-- **It is a program of its own, beside the one that commands ask,** until the toolkit has a door to hand the line in at. So a file can be open in both, as in any two programs: each sees that the other wrote.
+- **It is a program of its own, beside the one that commands ask.** The toolkit needs no door to hand the line in at (2027-01-02), so `instance` stays ours, and handing the line on to the program that runs would be ours to build. Until then a file can be open in both, as in any two programs: each sees that the other wrote.
 - **What is unsaved outlives the host:** the view becomes a window of ours, with its tabs and the question over it (test, with a host that is killed). What we know decides, and not what the host was told.
 - **Closing asks as a window does, and throws nothing away before the view is gone** (2027-01-02). "Discard" is only a mark: another tab of the host may yet say no, and then the text is still there and goes on. A further change, or being asked
   again, takes the mark away. "Save" is a yes only once it is on the disk, and a save that fails is a no. Each has a test, and so has a host that dies between two answers.
 - **What was not saved the last time** is shown if it is the file that was asked for. All else stays for the next start with windows.
 - **No file is opened in a view.** With Ctrl+O the host is asked to open it, one each time, and if it does not, a window of ours does.
-- **Not there yet:** dragging, input methods and the clipboard by way of the host (the toolkit's step 3), and moving a view (4).
-- **On paranoid-ui 2b3c728 until Quoin is out on 8d1d5b9 or later** (its session, 2027-01-02): a host that does not know the newer messages ends the view once it has the keyboard. The move to it is made and tested, in 06cf46b: revert the
-  commit that took it back.
+- **A view moves to another window of its host, or to another host,** with its text, undo, carets and what is unsaved (8d1d5b9; test). Nothing of it is ours. Input methods write there too.
+- **Host and Foresheet are updated one at a time,** and so are of different age. On 8d1d5b9 that ended each view (2027-01-02, found by Quoin's session and not by us, as our host was always built with us); from ad4c429 on they get along.
+  Before another commit of paranoid-ui is pushed, the tests in `embedded.rs` run with the host of the last push and this Foresheet, and the other way round (Administer). Only what the older one cannot know may fail.
+- **Not there yet:** a file that is dropped on a view opens nowhere.
 - **Hosts find us by an entry** (owner, 2027-01-02) that `tools/install` writes, for `~/.local` only, after Quoin's session had tried all of this in a tab. A host passes over an entry without a word to the user if others may write to its folders, so the
   installer looks for ours with the host's own code, and says what is wrong (Engineer).
 
