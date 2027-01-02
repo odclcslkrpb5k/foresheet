@@ -97,7 +97,9 @@ plant_memory_not_asked() { sed -i 's/^const FOR_EACH_LINE: usize = 110;/const FO
 plant_too_long_is_cut() { sed -i 's/^pub(crate) const MOST: usize = 2 << 30;/pub(crate) const MOST: usize = 3 << 30;/' crates/app/src/file.rs; }
 plant_all_of_it_kept_each_time() { sed -i 's/let text = WithChanges { text: copy, since: TextCopy::changes_since };/let text = WithChanges { text: copy, since: |_: \&TextCopy, _: \&TextCopy| None };/' crates/app/src/file.rs; }
 plant_view_with_tabs() { sed -i 's/^        ui.set_visible(self.top, !is_bare)$/        ui.set_visible(self.top, true)/' crates/app/src/window.rs; }
-plant_orphan_without_tabs() { sed -i 's/if program.is_in_host(window) || !self.views.remove(&window)/if self.views.contains(\&window)/' "$program"; }
-plant_unsaved_not_told() { sed -i 's/HostNews::Unsaved(file.is_unsaved())/HostNews::Unsaved(false)/' "$program"; }
+plant_orphan_without_tabs() { sed -i 's/let is_bare = program.is_in_host(window);/let is_bare = true;/' "$program"; }
+plant_given_up_too_early() { sed -i 's/window.filter(|window| program.is_in_host(\*window)) else {/window.filter(|_| false) else {/' "$program"; }
+plant_host_not_answered() { sed -i 's/^            program.keep_open(window);$/            let _unanswered = program.is_in_host(window);/' "$program"; }
+plant_host_not_asked() { sed -i 's/if !is_open {/if is_open {/' "$program"; }
 plant_view_not_recovered() { sed -i 's/left.kept.path.as_ref().is_some_and(|own| is_same(own, path))/left.kept.path.is_none() \&\& is_same(path, path)/' "$program"; }
 plant_first_command_forgotten() { sed -i 's/comes.recv_timeout(patience).is_err()/comes.recv_timeout(patience).is_ok()/' "$program"; }

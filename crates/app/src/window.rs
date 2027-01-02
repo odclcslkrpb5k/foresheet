@@ -11,7 +11,7 @@ use crate::dropped;
 use crate::file::File;
 use crate::look::theme;
 use crate::pane::{self, Around, Pane};
-use crate::program::Message;
+use crate::program::{Message, There};
 use crate::remembered::Remembered;
 
 /// How large a window is when it opens.
@@ -50,7 +50,7 @@ impl Frame {
         };
         let window =
             window.on_close(Message::Around(Around::CloseWindow)).on_closed(Message::WindowClosed);
-        let window = window.on_focused(Message::Focused);
+        let window = window.on_focused(Message::Focused).on_moved(Message::There(There::Moved));
         let opened = program.open(window, |ui| {
             ui.set_theme(theme(look.background));
             ui.accept_drops_anywhere(Accept::first_of(&[dropped::FORMAT]), |got| {

@@ -334,11 +334,12 @@ A pane is built in any container of any window, and its messages name the file a
 document is shown there as one more window of ours, with nothing around it.
 
 - **It is a program of its own, beside the one that commands ask,** until the toolkit has a door to hand the line in at. So a file can be open in both, as in any two programs: each sees that the other wrote.
-- **What is unsaved outlives the host:** the view becomes a window of ours, with its tabs (test, with a host that is killed). That rests on what was last said of `Unsaved`, which is said with the title, at each change. If that
-  were wrong, the view would be closed, and a file that is not saved and loses its window gets another (tried by a planted bug).
+- **What is unsaved outlives the host:** the view becomes a window of ours, with its tabs and the question over it (test, with a host that is killed). What we know decides, and not what the host was told.
+- **Closing asks as a window does, and throws nothing away before the view is gone** (2027-01-02). "Discard" is only a mark: another tab of the host may yet say no, and then the text is still there and goes on. A further change, or being asked
+  again, takes the mark away. "Save" is a yes only once it is on the disk, and a save that fails is a no. Each has a test, and so has a host that dies between two answers.
 - **What was not saved the last time** is shown if it is the file that was asked for. All else stays for the next start with windows.
-- **No file is opened in a view.** Ctrl+O there opens in a window of ours, until the toolkit can ask the host.
-- **Not there yet:** the question "save?" when the host wants to close what is unsaved (it stays open meanwhile), dragging, input methods, moving a view. They are steps 3 and 4 of the toolkit's.
+- **No file is opened in a view.** With Ctrl+O the host is asked to open it, one each time, and if it does not, a window of ours does.
+- **Not there yet:** dragging, input methods and the clipboard by way of the host (the toolkit's step 3), and moving a view (4).
 - The entry by which a host finds us is not installed before that.
 
 `foresheet-host`, in `crates/probe`, is the host of the tests.

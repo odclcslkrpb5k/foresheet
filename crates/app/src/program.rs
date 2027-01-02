@@ -17,9 +17,9 @@ use std::time::Duration;
 use foresheet_git::Follower;
 use foresheet_instance::{Ask, Claim, Home, Knock, Place, Reply, Target, leave_session, serve};
 use paranoid_ui::{
-    App, Button, Color, Dialog, Editor, EditorPlace, Entry, FileAnswer, FileDialog, FileEvent,
-    FileRequest, Finding, Got, HostNews, Id, KeepAlive, Label, Options, Program, Proxy, Row, TabId,
-    UiError, ViewAsked, Window, WindowId, run,
+    App, Button, Color, Dialog, Editor, EditorPlace, EmbedFile, Entry, FileAnswer, FileDialog,
+    FileEvent, FileRequest, Finding, Got, HostNews, Id, KeepAlive, Label, Options, Program, Proxy,
+    Row, TabId, UiError, ViewAsked, Window, WindowId, run,
 };
 use paranoid_ui_document::{Found, recovery_folder};
 
@@ -27,7 +27,7 @@ use crate::Failure;
 use crate::carets::Carets;
 use crate::changed::{at, beside};
 use crate::dropped;
-use crate::file::{About, Act, File, FileId, Loaded, MOST, Paths};
+use crate::file::{About, Act, End, File, FileId, Loaded, MOST, Paths};
 use crate::look::{read_color, theme, write_color};
 use crate::memory::in_words;
 use crate::pane::{self, Around, Do, Look, Which, act, go_to};
@@ -48,10 +48,10 @@ pub(crate) enum Message {
     Open(Arc<Mutex<Option<Wanted>>>),
     /// No command came.
     NobodyCame,
-    /// Another program wants to show a file in its window.
-    Show(ViewAsked),
-    /// That file, read, or why it is not. Taken out by whoever handles it.
-    Showing(Arc<Showing>),
+    /// The question what is to become of these was closed without an answer.
+    Unanswered(Arc<[FileId]>),
+    /// Of a program that shows windows of ours in its own.
+    There(There),
     File(FileId, About),
     /// Something is to be done with a document.
     Do(FileId, Do),
@@ -142,6 +142,19 @@ enum What {
     IsOpen(FileId),
 }
 
+/// What comes of a program that shows windows of ours in its own.
+#[derive(Clone)]
+pub(crate) enum There {
+    /// A window that another program has shown is one of ours now.
+    Moved,
+    /// Whether the program that shows one of our windows has opened this file.
+    Opened(PathBuf, bool),
+    /// Another program wants to show a file in its window.
+    Show(ViewAsked),
+    /// That file, read, or why it is not. Taken out by whoever handles it.
+    Showing(Arc<Showing>),
+}
+
 /// A file for another program's window, as a thread has read it.
 pub(crate) struct Showing {
     asked: ViewAsked,
@@ -153,7 +166,8 @@ type SharedPaths = Arc<Mutex<Paths>>;
 /// What the dialog that is open asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AsksFor {
-    Files,
+    /// Files to open, for this window.
+    Files(WindowId),
     /// The name that a file is to have.
     NameOf(FileId),
 }
@@ -164,8 +178,8 @@ struct Foresheet {
     tabs: Vec<Tab>,
     paths: SharedPaths,
     windows: BTreeMap<WindowId, Frame>,
-    /// Those of them that are shown in another program's window.
-    views: BTreeSet<WindowId>,
+    /// Those in another program's window that are to close once their file is saved. Their host waits for an answer.
+    leaving: BTreeSet<WindowId>,
     look: Remembered,
     /// Hears of commits. Without it they are noticed when a file is opened.
     follower: Option<Follower>,
@@ -279,7 +293,7 @@ pub(crate) fn embedded(line: OwnedFd) -> Result<(), Failure> {
     // The host's terminal is not ours, and what is unsaved outlives the host.
     leave_session();
     run(Options::new("foresheet"), |program| {
-        program.serve(line, Message::Show);
+        program.serve(line, |asked| Message::There(There::Show(asked)));
         Ok(Foresheet::new(program))
     })?;
     Ok(())
@@ -405,12 +419,13 @@ impl App for Foresheet {
                 self.first = None;
             }
             Message::NobodyCame => self.first = None,
-            Message::Show(asked) => self.show(program, asked)?,
-            Message::Showing(read) => {
-                if let Some(loaded) = read.read.lock().ok().and_then(|mut read| read.take()) {
-                    self.showing(program, &read.asked, loaded)?;
+            Message::Unanswered(files) => {
+                if let Some(question) = from {
+                    program.close(question);
                 }
+                self.close_all(program, &files, Unsaved::Keep)?;
             }
+            Message::There(what) => self.there(program, from, what)?,
             Message::File(id, about) => self.heard(program, id, about)?,
             Message::Do(id, what) => self.act(program, id, what)?,
             Message::Key(what) => {
@@ -479,9 +494,6 @@ impl App for Foresheet {
                 }
             }
             Message::Sent => {
-                if let Some(window) = from {
-                    self.dress(program, window)?;
-                }
                 if let Some(steps) = &mut self.until_shown {
                     steps.done("drawn");
                 }
@@ -519,7 +531,7 @@ impl Foresheet {
             tabs: Vec::new(),
             paths: SharedPaths::default(),
             windows: BTreeMap::new(),
-            views: BTreeSet::new(),
+            leaving: BTreeSet::new(),
             look: Remembered::load(),
             follower: Follower::new(move |folders| drop(proxy.send(Message::Git(folders.into()))))
                 .ok(),
@@ -557,7 +569,10 @@ impl Foresheet {
         if let (Some(tab), Some(file)) = (self.tab_of(id), self.files.get(&id)) {
             // For a window of ours this does nothing. What was said last decides what becomes of a view whose host is gone.
             let window = tab.window;
-            program.tell_host(window, HostNews::Unsaved(file.is_unsaved()));
+            // What the user wants thrown away is no news. Saying so again would take back that the window may close.
+            if file.end != End::GivenUp {
+                program.tell_host(window, HostNews::Unsaved(file.is_unsaved()));
+            }
             if let Some(path) = file.path() {
                 program.tell_host(window, HostNews::File(path.to_owned()));
             }
@@ -580,13 +595,13 @@ impl Foresheet {
         file.hear(about, || program.keep_alive());
         let now = file.path().map(Path::to_owned);
         let is_other = std::mem::take(&mut file.has_other_colors);
-        let is_done = file.closes && !file.is_unsaved();
+        let is_done = file.end == End::OnceSaved && !file.is_unsaved();
         if now != before {
             // A save under another name went wrong, and it has its old one again.
             self.tell_paths();
         }
         if is_done {
-            return self.close(program, id);
+            return self.may_go(program, id);
         }
         if is_known {
             self.follow_git();
@@ -605,7 +620,9 @@ impl Foresheet {
                 tab.pane.see(ui, file)?;
             }
         }
-        self.tell(program, id)
+        self.tell(program, id)?;
+        self.may_stay(program, id);
+        Ok(())
     }
 
     /// Does something with a document.
@@ -711,6 +728,43 @@ impl Foresheet {
         Ok(())
     }
 
+    fn there(
+        &mut self,
+        program: &mut Program<Message>,
+        from: Option<WindowId>,
+        what: There,
+    ) -> Result<(), UiError> {
+        match what {
+            There::Moved => {
+                if let Some(window) = from {
+                    self.dress(program, window)?;
+                }
+            }
+            There::Opened(path, is_open) => {
+                if !is_open {
+                    self.open_here(program, vec![path]);
+                }
+            }
+            There::Show(asked) => self.show(program, asked)?,
+            There::Showing(read) => {
+                if let Some(loaded) = read.read.lock().ok().and_then(|mut read| read.take()) {
+                    self.showing(program, &read.asked, loaded)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Opens files in a window of ours.
+    fn open_here(&mut self, program: &Program<Message>, paths: Vec<PathBuf>) {
+        if self.last_used(program).is_some() {
+            self.open_paths(paths, Vec::new(), None);
+        } else {
+            // There are only views in another program's windows.
+            open_outside(paths);
+        }
+    }
+
     /// Another program wants to show a file in its window.
     fn show(&mut self, program: &mut Program<Message>, asked: ViewAsked) -> Result<(), UiError> {
         let known = self
@@ -733,7 +787,7 @@ impl Foresheet {
         let read = move || {
             let read = read_one(&asked.path, &proxy);
             let read = Showing { asked, read: Mutex::new(Some(read)) };
-            drop(proxy.send(Message::Showing(Arc::new(read))));
+            drop(proxy.send(Message::There(There::Showing(Arc::new(read)))));
         };
         if let Err(why) = thread::Builder::new().name("show".into()).spawn(read) {
             program.refuse(&host, why.to_string());
@@ -762,7 +816,6 @@ impl Foresheet {
             Err(why) => return Err(why),
         };
         self.windows.insert(window, frame);
-        self.views.insert(window);
         let id = loaded.id;
         self.add(program, loaded, Some(window))?;
         let number = |number: u32| NonZeroUsize::new(usize::try_from(number).ok()?);
@@ -775,31 +828,30 @@ impl Foresheet {
         Ok(())
     }
 
-    /// Gives a view whose host is gone what a window of ours has. Nothing tells of it, and the window then has a first picture (docs/toolkit-needs.md, 26).
-    fn dress(&mut self, program: &mut Program<Message>, window: WindowId) -> Result<(), UiError> {
-        if program.is_in_host(window) || !self.views.remove(&window) {
-            return Ok(());
-        }
+    /// A view whose host is gone is a window of ours, and has what those have.
+    fn dress(&self, program: &mut Program<Message>, window: WindowId) -> Result<(), UiError> {
+        let is_bare = program.is_in_host(window);
         if let Some((frame, ui)) = self.windows.get(&window).zip(program.window(window)) {
-            frame.set_bare(ui, false)?;
+            frame.set_bare(ui, is_bare)?;
         }
         Ok(())
     }
 
-    /// A window has gone. One of ours asks before, and has no files any more. A host may close a view with its file, and never one that is not saved.
+    /// A window has gone. One of ours asks before, and has no files any more. A view goes with its file, and only now is thrown away what the user has given up.
     fn window_closed(
         &mut self,
         program: &mut Program<Message>,
         window: WindowId,
     ) -> Result<(), UiError> {
         self.windows.remove(&window);
-        self.views.remove(&window);
+        self.leaving.remove(&window);
         let (gone, tabs) =
             std::mem::take(&mut self.tabs).into_iter().partition(|tab| tab.window == window);
         self.tabs = tabs;
         let gone: Vec<Tab> = gone;
         for id in gone.into_iter().map(|tab| tab.pane.file) {
-            if self.files.get(&id).is_some_and(File::is_unsaved) {
+            if self.files.get(&id).is_some_and(|file| file.is_unsaved() && file.end != End::GivenUp)
+            {
                 self.put(program, id, None, None)?;
             } else {
                 self.close(program, id)?;
@@ -830,12 +882,16 @@ impl Foresheet {
                 self.add(program, loaded, None)?;
             }
             Around::Open => {
-                let mut request = FileRequest::open_several().follows(window);
+                // A host is asked for one file each time.
+                let is_in_host = program.is_in_host(window);
+                let request =
+                    if is_in_host { FileRequest::open() } else { FileRequest::open_several() };
+                let mut request = request.follows(window);
                 let path = seen.and_then(|id| self.files.get(&id)?.path());
                 if let Some(folder) = path.and_then(Path::parent) {
                     request = request.folder(folder);
                 }
-                self.ask(program, request, AsksFor::Files)?;
+                self.ask(program, request, AsksFor::Files(window))?;
             }
             Around::Recent(at) => {
                 let path = self.look.recent.get(at).cloned();
@@ -1110,7 +1166,9 @@ impl Foresheet {
             return self.ask_for_name(program);
         }
         file.save(|| program.keep_alive());
-        self.tell(program, id)
+        self.tell(program, id)?;
+        self.may_stay(program, id);
+        Ok(())
     }
 
     /// Opens a dialog, unless one is open: that comes forward.
@@ -1163,14 +1221,17 @@ impl Foresheet {
         }
         self.asks = None;
         match (answer, what) {
-            (FileAnswer::Open(paths), AsksFor::Files) => {
-                if self.last_used(program).is_some() {
-                    self.open_paths(paths, Vec::new(), None);
-                } else {
-                    // There are only views in another program's windows.
-                    open_outside(paths);
+            (FileAnswer::Open(paths), AsksFor::Files(window)) if program.is_in_host(window) => {
+                for path in paths {
+                    // What it is, the host finds out as for any other file.
+                    if let Some(file) = EmbedFile::new(&path, "") {
+                        program.open_in_host(window, file, |is_open| {
+                            Message::There(There::Opened(path, is_open))
+                        });
+                    }
                 }
             }
+            (FileAnswer::Open(paths), AsksFor::Files(_)) => self.open_here(program, paths),
             (FileAnswer::Save { path, replaces }, AsksFor::NameOf(id)) => {
                 let other = self.files.values().find(|file| {
                     file.id != id && file.path().is_some_and(|known| is_same(known, &path))
@@ -1192,7 +1253,7 @@ impl Foresheet {
             }
             (FileAnswer::Cancelled, AsksFor::NameOf(id)) => {
                 if let Some(file) = self.files.get_mut(&id) {
-                    file.closes = false;
+                    file.end = End::Open;
                 }
             }
             (
@@ -1538,6 +1599,12 @@ impl Foresheet {
         window: Option<WindowId>,
         files: Vec<FileId>,
     ) -> Result<(), UiError> {
+        for id in &files {
+            if let Some(file) = self.files.get_mut(id) {
+                // Asked again, as the host did not close it the last time.
+                file.end = End::Open;
+            }
+        }
         let unsaved: Vec<_> = files
             .iter()
             .filter_map(|id| self.files.get(id))
@@ -1555,7 +1622,10 @@ impl Foresheet {
         };
         let files: Arc<[FileId]> = files.into();
         let close = |unsaved| Message::Close(Arc::clone(&files), unsaved);
-        Dialog::new(Window::new("Close").follows(window).modal(), "Save the changes?", text)
+        let question = Window::new("Close").follows(window).modal();
+        // A host waits for an answer, and so Escape is one.
+        let question = question.on_close(Message::Unanswered(Arc::clone(&files)));
+        Dialog::new(question, "Save the changes?", text)
             .button("Discard", close(Unsaved::Discard))
             .letter('d')
             .button("Cancel", close(Unsaved::Keep))
@@ -1572,17 +1642,53 @@ impl Foresheet {
         unsaved: Unsaved,
     ) -> Result<(), UiError> {
         for &id in files {
+            let window = self.tab_of(id).map(|tab| tab.window);
             let Some(file) = self.files.get_mut(&id) else { continue };
             match unsaved {
-                Unsaved::Keep => {}
+                Unsaved::Keep => {
+                    if let Some(window) = window {
+                        program.keep_open(window);
+                    }
+                }
                 Unsaved::Save if file.is_unsaved() => {
-                    file.closes = true;
+                    file.end = End::OnceSaved;
+                    self.leaving.extend(window);
                     self.save(program, id)?;
                 }
-                Unsaved::Save | Unsaved::Discard => self.close(program, id)?,
+                Unsaved::Save | Unsaved::Discard => {
+                    if file.is_unsaved() {
+                        file.end = End::GivenUp;
+                    }
+                    self.may_go(program, id)?;
+                }
             }
         }
         Ok(())
+    }
+
+    /// Nothing stands against closing a file. Our own windows close it. One in a host's has to wait for the host, as another tab there may yet say no: until
+    /// then nothing is thrown away.
+    fn may_go(&mut self, program: &mut Program<Message>, id: FileId) -> Result<(), UiError> {
+        let window = self.tab_of(id).map(|tab| tab.window);
+        let Some(window) = window.filter(|window| program.is_in_host(*window)) else {
+            return self.close(program, id);
+        };
+        if let Some(file) = self.files.get_mut(&id).filter(|file| file.end == End::OnceSaved) {
+            file.end = End::Open;
+        }
+        self.leaving.remove(&window);
+        self.tell(program, id)?;
+        program.allow_close(window);
+        Ok(())
+    }
+
+    /// If a file was to close once it is saved, and that has failed, its host hears that it stays.
+    fn may_stay(&mut self, program: &mut Program<Message>, id: FileId) {
+        let closes = self.files.get(&id).is_some_and(|file| file.end == End::OnceSaved);
+        let window = self.tab_of(id).map(|tab| tab.window);
+        if let Some(window) = window.filter(|window| !closes && self.leaving.remove(window)) {
+            program.keep_open(window);
+        }
     }
 
     /// Closes a file and its tab.

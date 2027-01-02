@@ -324,6 +324,16 @@ enum Saving {
     WaitsForCopy(u64),
 }
 
+/// What the user has said about closing a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum End {
+    Open,
+    /// It closes once it is saved.
+    OnceSaved,
+    /// Its changes may be thrown away. They are there until its window is gone, and a further change takes it back.
+    GivenUp,
+}
+
 pub(crate) struct File {
     pub(crate) id: FileId,
     pub(crate) text: EditorText,
@@ -343,8 +353,7 @@ pub(crate) struct File {
     before: Option<(Option<Document>, Over, Option<Watch>)>,
     disk: Disk,
     saving: Saving,
-    /// The user has said to save and close.
-    pub(crate) closes: bool,
+    pub(crate) end: End,
     notice: Option<Notice>,
     /// Made at the first change: most files are only looked at.
     recovery: Option<Recovery>,
@@ -379,7 +388,7 @@ impl File {
             before: None,
             disk: Disk::HasIt,
             saving: Saving::No,
-            closes: false,
+            end: End::Open,
             notice: None,
             recovery: None,
             no_recovery: None,
@@ -542,6 +551,9 @@ impl File {
                 return;
             }
             About::Edited => {
+                if self.end == End::GivenUp {
+                    self.end = End::Open;
+                }
                 self.colors.follow();
                 self.compare_with_git();
                 if self.text.undone() == Some(THEIRS) {
@@ -652,10 +664,10 @@ impl File {
         if self.disk == Disk::HasLater {
             // The notice asks, and its button saves.
             self.notice = Some(Notice::TakesBack);
-            self.closes = false;
+            self.end = End::Open;
         } else if let Some(Notice::Theirs { theirs, .. }) = &self.notice {
             self.notice = Some(Notice::Theirs { theirs: Arc::clone(theirs), is_save: true });
-            self.closes = false;
+            self.end = End::Open;
         } else {
             self.write(keep);
         }
@@ -742,7 +754,7 @@ impl File {
 
     fn not_saved(&mut self, notice: Notice) {
         self.notice = Some(notice);
-        self.closes = false;
+        self.end = End::Open;
         if let Some((document, over, watch)) = self.before.take() {
             // It keeps the name that it had.
             (self.document, self.over, self.watch) = (document, over, watch);

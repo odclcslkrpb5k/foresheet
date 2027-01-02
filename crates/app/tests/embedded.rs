@@ -14,6 +14,10 @@ use rustix::process::Signal;
 /// X11's names of keys.
 const F10: u32 = 0xffc7;
 const ESCAPE: u32 = 0xff1b;
+const ENTER: u32 = 0xff0d;
+const HOME: u32 = 0xff50;
+const CTRL: u32 = 0xffe3;
+const ALT: u32 = 0xffe9;
 
 /// Shows a file in a host's window.
 #[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
@@ -73,9 +77,11 @@ fn what_is_unsaved_outlives_the_program_that_showed_it() {
     wait_for_star(&desk, true);
     host.kill().unwrap();
     host.wait().unwrap();
+    // With the question over it, as if the user had closed it.
     let own = wait_for("a window of its own", || {
-        desk.windows().into_iter().find(|one| one.program != view.program)
+        desk.windows().into_iter().find(|one| one.program != view.program && one.title != "Close")
     });
+    answer(&desk, own.window, ESCAPE, &[]);
     assert!(own.title.starts_with('*') && own.title.ends_with("/a.txt"), "{own:?}");
     assert_eq!(fs::read_to_string(desk.path("a.txt")).unwrap(), "one\ntwo\n");
     // It is a window like all others: it has its tabs at the top, and a new text goes in beside the first.
@@ -92,20 +98,123 @@ fn what_is_unsaved_outlives_the_program_that_showed_it() {
     desk.wait_for_file("a.txt", "xone\ntwo\n");
 }
 
+/// Waits for the question what is to become of changes, and gives it the keyboard.
+fn question(desk: &Desk) {
+    let found =
+        wait_for("the question", || desk.windows().into_iter().find(|one| one.title == "Close"));
+    desk.focus(found.window);
+    sleep(Duration::from_millis(200));
+}
+
+/// Answers it, and gives the keyboard back.
+fn answer(desk: &Desk, view: u32, key: u32, held: &[u32]) {
+    question(desk);
+    desk.press_with(key, held);
+    wait_for("its end", || desk.windows().iter().all(|one| one.title != "Close").then_some(()));
+    desk.focus(view);
+}
+
+/// Two files beside each other, both changed: the first begins with x, the other with y.
+fn two_changed(name: &str) -> (Desk, Child, Shown) {
+    let desk = Desk::new(name);
+    let two = format!("a.txt,{}", desk.path("b.txt"));
+    let host = host(&desk, &two);
+    let window = wait_for("both", || {
+        let all = desk.windows();
+        all.into_iter().find(|one| one.title.matches(".txt").count() == 2)
+    });
+    desk.focus(window.window);
+    sleep(Duration::from_millis(200));
+    for (at, letter) in [((300, 300), "x"), ((750, 300), "y")] {
+        desk.click(at);
+        desk.press_with(HOME, &[CTRL]);
+        desk.types(letter);
+    }
+    wait_for("two stars", || {
+        desk.windows().first().filter(|one| one.title.matches('*').count() == 2).map(|_| ())
+    });
+    (desk, host, window)
+}
+
 #[test]
-fn a_view_that_is_not_saved_is_not_closed() {
+fn closing_a_view_asks_and_waits_for_the_save() {
     let desk = Desk::new("stays");
     let mut host = host(&desk, "a.txt");
     let window = shown(&desk, &host, "/a.txt");
     desk.types("x");
     wait_for_star(&desk, true);
     desk.close(window.window);
-    sleep(Duration::from_millis(500));
-    assert!(host.try_wait().unwrap().is_none());
-    desk.ctrl('z');
-    wait_for_star(&desk, false);
+    answer(&desk, window.window, ESCAPE, &[]);
+    sleep(Duration::from_millis(300));
+    assert!(host.try_wait().unwrap().is_none(), "the user does not want it closed");
+    desk.types("y");
     desk.close(window.window);
+    answer(&desk, window.window, ENTER, &[]);
     assert!(host.wait().unwrap().success());
+    assert_eq!(fs::read_to_string(desk.path("a.txt")).unwrap(), "xyone\ntwo\n");
+}
+
+#[test]
+fn a_view_stays_if_it_cannot_be_saved() {
+    let desk = Desk::new("fails");
+    let mut host = host(&desk, "a.txt");
+    let window = shown(&desk, &host, "/a.txt");
+    desk.types("x");
+    wait_for_star(&desk, true);
+    fs::write(desk.path("a.txt"), "theirs\n").unwrap();
+    sleep(Duration::from_millis(500));
+    desk.close(window.window);
+    answer(&desk, window.window, ENTER, &[]);
+    sleep(Duration::from_millis(500));
+    assert!(host.try_wait().unwrap().is_none(), "it was not saved");
+    assert_eq!(fs::read_to_string(desk.path("a.txt")).unwrap(), "theirs\n");
+    // And it can be asked again.
+    desk.close(window.window);
+    answer(&desk, window.window, 'd'.into(), &[ALT]);
+    assert!(host.wait().unwrap().success());
+    assert_eq!(fs::read_to_string(desk.path("a.txt")).unwrap(), "theirs\n");
+}
+
+#[test]
+fn what_is_given_up_is_there_until_all_say_yes() {
+    let (desk, mut host, window) = two_changed("two");
+    desk.close(window.window);
+    answer(&desk, window.window, 'd'.into(), &[ALT]);
+    // The other one says no, and so nothing is closed.
+    answer(&desk, window.window, ESCAPE, &[]);
+    sleep(Duration::from_millis(300));
+    assert!(host.try_wait().unwrap().is_none());
+    desk.click((300, 300));
+    desk.ctrl('s');
+    desk.wait_for_file("a.txt", "xone\ntwo\n");
+    desk.press_with(HOME, &[CTRL]);
+    desk.types("z");
+    wait_for("two stars", || {
+        desk.windows().first().filter(|one| one.title.matches('*').count() == 2).map(|_| ())
+    });
+    desk.close(window.window);
+    answer(&desk, window.window, 'd'.into(), &[ALT]);
+    answer(&desk, window.window, 'd'.into(), &[ALT]);
+    assert!(host.wait().unwrap().success());
+    sleep(Duration::from_millis(500));
+    assert_eq!(desk.windows(), []);
+    assert_eq!(fs::read_to_string(desk.path("a.txt")).unwrap(), "xone\ntwo\n");
+    assert_eq!(fs::read_to_string(desk.path("b.txt")).unwrap(), "one\ntwo\n");
+}
+
+/// The host dies between the two answers: the user has given up one text, and the host never said that it is closed.
+#[test]
+fn what_is_given_up_is_asked_about_again_if_the_host_dies() {
+    let (desk, mut host, window) = two_changed("dies");
+    desk.close(window.window);
+    answer(&desk, window.window, 'd'.into(), &[ALT]);
+    question(&desk);
+    host.kill().unwrap();
+    host.wait().unwrap();
+    wait_for("both as windows of their own", || {
+        let all = desk.windows();
+        (all.iter().filter(|one| one.title.starts_with('*')).count() == 2).then_some(())
+    });
 }
 
 #[test]
@@ -132,6 +241,43 @@ fn a_view_has_nothing_of_a_window_and_takes_no_other_file() {
     host.kill().unwrap();
     host.wait().unwrap();
     desk.wait_for(&["/b.txt"]);
+}
+
+/// Chooses a file in the dialog of Ctrl+O.
+fn choose(desk: &Desk, name: &str) {
+    desk.ctrl('o');
+    let found =
+        wait_for("the dialog", || desk.windows().into_iter().find(|one| one.title == "Open"));
+    desk.focus(found.window);
+    sleep(Duration::from_millis(500));
+    desk.types(name);
+    sleep(Duration::from_millis(300));
+    desk.press(ENTER, false);
+    wait_for("its end", || desk.windows().iter().all(|one| one.title != "Open").then_some(()));
+}
+
+/// The host has room for two.
+#[test]
+fn another_file_is_opened_by_the_host_or_in_a_window_of_ours() {
+    let desk = Desk::new("other");
+    fs::write(desk.path("c.txt"), "three\n").unwrap();
+    let mut host = host(&desk, "a.txt");
+    let view = shown(&desk, &host, "/a.txt");
+    choose(&desk, "b.txt");
+    wait_for("both there", || {
+        let all = desk.windows();
+        (all.len() == 1 && all[0].title.ends_with("/b.txt") && all[0].title.contains("/a.txt"))
+            .then_some(())
+    });
+    desk.focus(view.window);
+    desk.click((300, 300));
+    choose(&desk, "c.txt");
+    let own = wait_for("a window of ours", || {
+        desk.windows().into_iter().find(|one| one.title.ends_with("/c.txt"))
+    });
+    assert_ne!(own.window, view.window);
+    host.kill().unwrap();
+    host.wait().unwrap();
 }
 
 #[test]
