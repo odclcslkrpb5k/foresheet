@@ -18,6 +18,7 @@ pub(crate) const LONGEST: usize = 1 << 20;
 /// The bits of the second byte.
 const NEW_WINDOW: u8 = 1;
 const WAITS: u8 = 2;
+const HAS_LINE: u8 = 4;
 
 /// What a command asks of the program.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -47,12 +48,20 @@ impl Ask {
     /// As bytes, or nothing if that is too long.
     #[must_use]
     pub fn to_bytes(&self) -> Option<Vec<u8>> {
+        self.to_bytes_with(false)
+    }
+
+    /// The same, and whether a line to another program comes with the word to go on: see [`crate::hand`]. One that does not know of this refuses it.
+    pub(crate) fn to_bytes_with(&self, has_line: bool) -> Option<Vec<u8>> {
         let mut flags = 0;
         if self.new_window {
             flags |= NEW_WINDOW;
         }
         if self.waits {
             flags |= WAITS;
+        }
+        if has_line {
+            flags |= HAS_LINE;
         }
         let mut bytes = vec![VERSION, flags];
         put(&mut bytes, &self.token)?;
@@ -70,8 +79,14 @@ impl Ask {
     /// # Errors
     /// When they are anything but one whole question.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, NotAnAsk> {
+        let (ask, has_line) = Self::from_bytes_with(bytes)?;
+        if has_line { Err(NotAnAsk) } else { Ok(ask) }
+    }
+
+    /// The same, and whether a line comes with the word to go on.
+    pub(crate) fn from_bytes_with(bytes: &[u8]) -> Result<(Self, bool), NotAnAsk> {
         let [VERSION, flags, rest @ ..] = bytes else { return Err(NotAnAsk) };
-        if flags & !(NEW_WINDOW | WAITS) != 0 {
+        if flags & !(NEW_WINDOW | WAITS | HAS_LINE) != 0 {
             return Err(NotAnAsk);
         }
         let (token, mut rest) = take(rest)?;
@@ -93,12 +108,13 @@ impl Ask {
             };
             targets.push(Target { path: path.into(), place });
         }
-        Ok(Self {
+        let ask = Self {
             targets,
             new_window: flags & NEW_WINDOW != 0,
             waits: flags & WAITS != 0,
             token: token.into(),
-        })
+        };
+        Ok((ask, flags & HAS_LINE != 0))
     }
 }
 

@@ -97,7 +97,7 @@ fn main() -> ExitCode {
     } else if words.next_if(|word| word == "--embedded").is_some() {
         // Before there is a thread, or a program that this one starts would have the line too.
         match take_line() {
-            Ok(Some(line)) => program::embedded(line),
+            Ok(Some(line)) => command::embedded(line),
             Ok(None) => Err("--embedded is for programs that show this one in their window".into()),
             Err(why) => Err(why.into()),
         }

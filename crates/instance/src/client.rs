@@ -1,8 +1,12 @@
 //! The side of the command.
 
-use std::io::{self, Write as _};
+use std::io::{self, IoSlice, Write as _};
+use std::mem::MaybeUninit;
+use std::os::fd::BorrowedFd;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
+
+use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
 
 use crate::message::{Answer, GO_ON};
 use crate::server::read;
@@ -47,7 +51,25 @@ impl Asked {
 /// # Errors
 /// See [`NoAnswer`].
 pub fn ask(home: &Home, ask: &Ask, patience: Duration) -> Result<Asked, NoAnswer> {
-    let bytes = ask.to_bytes().ok_or(NoAnswer::TooMuch)?;
+    send(home, ask, None, patience)
+}
+
+/// Hands the program that runs a line to another program, which it then serves. **Only once it has said that it is there:** a line that lies unread with a
+/// frozen program would look to the other end like one that is served, and would be, some day, by two.
+///
+/// # Errors
+/// See [`NoAnswer`]. Only after `Lost` has it had the line: after all others nobody has, and the caller may serve it itself.
+pub fn hand(home: &Home, line: BorrowedFd<'_>, patience: Duration) -> Result<(), NoAnswer> {
+    send(home, &Ask::default(), Some(line), patience).map(drop)
+}
+
+fn send(
+    home: &Home,
+    ask: &Ask,
+    line: Option<BorrowedFd<'_>>,
+    patience: Duration,
+) -> Result<Asked, NoAnswer> {
+    let bytes = ask.to_bytes_with(line.is_some()).ok_or(NoAnswer::TooMuch)?;
     let length = u32::try_from(bytes.len()).map_err(|_too_long| NoAnswer::TooMuch)?;
     let until = Instant::now().checked_add(patience);
     let is_there = |stream: &mut UnixStream| -> io::Result<Answer> {
@@ -67,12 +89,25 @@ pub fn ask(home: &Home, ask: &Ask, patience: Duration) -> Result<Asked, NoAnswer
         // It was just ending. Without our word to go on it has opened nothing.
         Err(_) => return Err(NoAnswer::NoProgram),
     }
-    stream.write_all(&[GO_ON]).map_err(|_gone| NoAnswer::NoProgram)?;
+    go_on(&stream, line).map_err(|_gone| NoAnswer::NoProgram)?;
     match answer(&stream, None).map_err(NoAnswer::Lost)? {
         Answer::Open => Ok(Asked(stream)),
         Answer::Refused(why) => Err(NoAnswer::Refused(why)),
         Answer::Here | Answer::Closed => Err(NoAnswer::Lost(io::ErrorKind::InvalidData.into())),
     }
+}
+
+/// Says the word to go on, with the line if there is one. Both arrive, or neither.
+fn go_on(stream: &UnixStream, line: Option<BorrowedFd<'_>>) -> io::Result<()> {
+    let mut room = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    let mut with = SendAncillaryBuffer::new(&mut room);
+    let lines = line.as_slice();
+    if !lines.is_empty() && !with.push(SendAncillaryMessage::ScmRights(lines)) {
+        return Err(io::ErrorKind::OutOfMemory.into());
+    }
+    let word = [GO_ON];
+    sendmsg(stream, &[IoSlice::new(&word)], &mut with, SendFlags::NOSIGNAL)?;
+    Ok(())
 }
 
 fn answer(stream: &UnixStream, until: Option<Instant>) -> io::Result<Answer> {

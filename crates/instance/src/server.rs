@@ -1,10 +1,14 @@
 //! The side of the program that has the windows.
 
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, IoSliceMut, Read as _, Write as _};
+use std::mem::MaybeUninit;
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
+
+use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
 
 use crate::message::{Answer, GO_ON, LONGEST};
 use crate::{Ask, Claim};
@@ -64,14 +68,14 @@ fn say(mut stream: &UnixStream, answer: &Answer) -> io::Result<()> {
 /// Hears commands from now on, on threads of its own, as long as the program runs.
 ///
 /// `knocks` hands a knock to the thread of the windows. `opens` is called once the command has said that it is still there, on a thread
-/// that may read files.
+/// that may read files. If the command has handed on a line to another program, that is the second it gets, and the question is empty.
 ///
 /// # Errors
 /// When there is no thread to be had.
 pub fn serve(
     claim: Claim,
     knocks: impl Fn(Knock) + Send + Sync + 'static,
-    opens: impl Fn(Ask, Reply) + Send + Sync + 'static,
+    opens: impl Fn(Ask, Option<OwnedFd>, Reply) + Send + Sync + 'static,
 ) -> io::Result<()> {
     let calls = Arc::new((knocks, opens));
     let places = Arc::new(());
@@ -108,7 +112,7 @@ fn is_same_user(stream: &UnixStream) -> bool {
 fn hear_out(
     stream: UnixStream,
     knocks: &impl Fn(Knock),
-    opens: &impl Fn(Ask, Reply),
+    opens: &impl Fn(Ask, Option<OwnedFd>, Reply),
 ) -> io::Result<()> {
     stream.set_write_timeout(Some(TO_WRITE))?;
     let until = Instant::now().checked_add(PATIENCE);
@@ -120,19 +124,38 @@ fn hear_out(
     }
     let mut bytes = vec![0; length];
     read(&stream, &mut bytes, until)?;
-    let ask = match Ask::from_bytes(&bytes) {
+    let (ask, has_line) = match Ask::from_bytes_with(&bytes) {
         Ok(ask) => ask,
         Err(why) => return say(&stream, &Answer::Refused(why.to_string())),
     };
     knocks(Knock(Arc::new(stream.try_clone()?)));
     // The window's thread may take its time. Whether that was too long, the command says.
-    let mut word = [0];
-    read(&stream, &mut word, Instant::now().checked_add(PATIENCE.saturating_mul(2)))?;
-    if word == [GO_ON] {
+    let (word, line) = word(&stream, PATIENCE.saturating_mul(2))?;
+    // Without the line that it was to bring, it has asked for nothing. One that nobody asked for is closed.
+    if word == GO_ON && has_line == line.is_some() {
         let waits = ask.waits;
-        opens(ask, Reply { stream, waits });
+        opens(ask, line, Reply { stream, waits });
     }
     Ok(())
+}
+
+/// Reads one byte, and the line that came with it.
+fn word(stream: &UnixStream, patience: Duration) -> io::Result<(u8, Option<OwnedFd>)> {
+    stream.set_read_timeout(Some(patience))?;
+    let mut word = [0];
+    let mut room = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    let mut with = RecvAncillaryBuffer::new(&mut room);
+    let into = &mut [IoSliceMut::new(&mut word)];
+    // No program that this one starts may have it too.
+    let got =
+        rustix::io::retry_on_intr(|| recvmsg(stream, into, &mut with, RecvFlags::CMSG_CLOEXEC))?;
+    if got.bytes == 0 {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    let line = with.drain().find_map(|message| {
+        if let RecvAncillaryMessage::ScmRights(mut lines) = message { lines.next() } else { None }
+    });
+    Ok((word[0], line))
 }
 
 /// Reads all of it until then: a point in time, and not a time for each part, or one that sends a byte now and then would be heard for ever.

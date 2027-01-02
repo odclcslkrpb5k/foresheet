@@ -333,14 +333,19 @@ A pane is built in any container of any window, and its messages name the file a
 **In another program's window** (owner, 2027-01-01). The contract is paranoid-ui's `docs/embedding.md`. A host starts `foresheet --embedded` with a line as its standard input, and a
 document is shown there as one more window of ours, with nothing around it.
 
-- **It is a program of its own, beside the one that commands ask.** The toolkit needs no door to hand the line in at (2027-01-02), so `instance` stays ours, and handing the line on to the program that runs would be ours to build. Until then a file can be open in both, as in any two programs: each sees that the other wrote.
+- **One program has the views too** (owner, 2027-01-02), so that a file has one place: in a window of ours or in a host's, and who asks for it a second time brings that forward. `--embedded` hands the line on over the socket of section 4, or starts the program
+  and hands it that. **The line goes only with the word to go on,** after "I am here": unread with a frozen program it would look served, and two would serve it some day (Engineer; test). If the program is frozen, or older and knows nothing of
+  lines, or there is none for root, `--embedded` serves it itself, and then a file can be open twice.
+- **Measured** under Xvfb and xfwm4 (cloud machine, 4 cores, load 0.6, 12 times each; from the start of `foresheet-host`, a debug build, to the file's name in its title): served by itself 94 ms at the median and 101 at the most, handed to a program
+  that is started for it 92 and 99, and to one that runs 57 and 68.
+- **One end for all:** a crash ends all windows and views. What is unsaved is recovered, as ever. No file of a command goes into a host's window.
 - **What is unsaved outlives the host:** the view becomes a window of ours, with its tabs and the question over it (test, with a host that is killed). What we know decides, and not what the host was told.
 - **Closing asks as a window does, and throws nothing away before the view is gone** (2027-01-02). "Discard" is only a mark: another tab of the host may yet say no, and then the text is still there and goes on. A further change, or being asked
   again, takes the mark away. "Save" is a yes only once it is on the disk, and a save that fails is a no. Each has a test, and so has a host that dies between two answers.
 - **What was not saved the last time** is shown if it is the file that was asked for. All else stays for the next start with windows.
 - **No file is opened in a view.** With Ctrl+O the host is asked to open it, one each time, and if it does not, a window of ours does.
 - **A view moves to another window of its host, or to another host,** with its text, undo, carets and what is unsaved (8d1d5b9; test). Nothing of it is ours. Input methods write there too.
-- **Taken out of its host, it is a window like all others** (owner, by Quoin's session, 2027-01-02; d2f9ee3, test): the tab is dropped on no window, nothing is closed, and so nothing is asked. It is still a program of its own.
+- **Taken out of its host, it is a window like all others** (owner, by Quoin's session, 2027-01-02; d2f9ee3, test): the tab is dropped on no window, nothing is closed, and so nothing is asked. `foresheet FILE` opens in it, and tabs go between it and others.
 - **Host and Foresheet are updated one at a time,** and so are of different age. On 8d1d5b9 that ended each view (2027-01-02, found by Quoin's session and not by us, as our host was always built with us); from ad4c429 on they get along.
   Before another commit of paranoid-ui is pushed, the tests in `embedded.rs` run with the host of the last push and this Foresheet, and the other way round (Administer). Only what the older one cannot know may fail.
 - **Not there yet:** a file that is dropped on a view opens nowhere.

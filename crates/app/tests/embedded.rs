@@ -38,6 +38,12 @@ fn host(desk: &Desk, file: &str) -> Child {
         .unwrap()
 }
 
+/// Waits for the end of a host, and says whether it was a good one.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn ends(host: &mut Child) -> bool {
+    wait_for("the end of the host", || host.try_wait().unwrap()).success()
+}
+
 #[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
 fn shown(desk: &Desk, host: &Child, title: &str) -> Shown {
     let window = desk.wait_for(&[title]).remove(0);
@@ -64,7 +70,7 @@ fn a_file_is_edited_and_saved_in_another_programs_window() {
     wait_for_star(&desk, false);
     // Nothing would be lost, so it closes, and nobody of ours is left.
     desk.close(window.window);
-    assert!(host.wait().unwrap().success());
+    assert!(ends(&mut host));
     sleep(Duration::from_millis(300));
     assert_eq!(desk.windows(), []);
 }
@@ -152,7 +158,7 @@ fn closing_a_view_asks_and_waits_for_the_save() {
     desk.types("y");
     desk.close(window.window);
     answer(&desk, window.window, ENTER, &[]);
-    assert!(host.wait().unwrap().success());
+    assert!(ends(&mut host));
     assert_eq!(fs::read_to_string(desk.path("a.txt")).unwrap(), "xyone\ntwo\n");
 }
 
@@ -173,7 +179,7 @@ fn a_view_stays_if_it_cannot_be_saved() {
     // And it can be asked again.
     desk.close(window.window);
     answer(&desk, window.window, 'd'.into(), &[ALT]);
-    assert!(host.wait().unwrap().success());
+    assert!(ends(&mut host));
     assert_eq!(fs::read_to_string(desk.path("a.txt")).unwrap(), "theirs\n");
 }
 
@@ -197,7 +203,7 @@ fn what_is_given_up_is_there_until_all_say_yes() {
     desk.close(window.window);
     answer(&desk, window.window, 'd'.into(), &[ALT]);
     answer(&desk, window.window, 'd'.into(), &[ALT]);
-    assert!(host.wait().unwrap().success());
+    assert!(ends(&mut host));
     sleep(Duration::from_millis(500));
     assert_eq!(desk.windows(), []);
     assert_eq!(fs::read_to_string(desk.path("a.txt")).unwrap(), "xone\ntwo\n");
@@ -293,7 +299,7 @@ fn a_view_that_is_taken_out_is_a_window_like_all_others() {
         desk.windows().into_iter().find(|one| one.program != view.program)
     });
     assert!(own.title.starts_with('*') && own.title.ends_with("/a.txt"), "{own:?}");
-    assert!(host.wait().unwrap().success(), "the host has nothing left");
+    assert!(ends(&mut host), "the host has nothing left");
     sleep(Duration::from_millis(500));
     // Nothing is closed, and so there is no question.
     assert_eq!(desk.wait_for(&["/a.txt"])[0].window, own.window);
@@ -311,6 +317,95 @@ fn a_view_that_is_taken_out_is_a_window_like_all_others() {
     answer(&desk, own.window, ENTER, &[]);
     desk.wait_for_file("a.txt", "yone\ntwo\n");
     desk.wait_for(&[]);
+}
+
+/// The one program behind all windows but the hosts'.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic is the failure")]
+fn is_one_program(desk: &Desk, hosts: &[&Child]) -> i32 {
+    let hosts: Vec<_> = hosts.iter().map(|host| i32::try_from(host.id()).unwrap()).collect();
+    let mut all: Vec<_> = desk.windows().iter().map(|one| one.program).collect();
+    all.retain(|one| !hosts.contains(one));
+    all.dedup();
+    assert_eq!(all.len(), 1, "{:?}", desk.windows());
+    all.remove(0)
+}
+
+#[test]
+fn a_file_that_is_open_in_a_window_is_not_opened_in_a_host_too() {
+    let desk = Desk::new("window-first");
+    desk.asks(&["a.txt", "b.txt"]);
+    let own = desk.wait_for(&["/b.txt"]).remove(0);
+    let mut host = host(&desk, "a.txt");
+    assert!(ends(&mut host), "it is shown elsewhere, and the host's tab goes");
+    let now = desk.wait_for(&["/a.txt"]).remove(0);
+    assert_eq!(now.window, own.window, "its tab came forward");
+}
+
+#[test]
+fn a_file_that_is_open_in_a_host_is_not_opened_in_a_window_too() {
+    let desk = Desk::new("host-first");
+    let mut first = host(&desk, "a.txt");
+    let view = shown(&desk, &first, "/a.txt");
+    desk.types("x");
+    wait_for_star(&desk, true);
+    desk.asks(&["a.txt"]);
+    // Nor in another host.
+    let mut second = host(&desk, "a.txt");
+    assert!(ends(&mut second));
+    assert_eq!(desk.wait_for(&["/a.txt"])[0].window, view.window);
+    // A command's other file does not go into the host's window.
+    desk.asks(&["a.txt", "b.txt"]);
+    desk.wait_for(&["/a.txt", "/b.txt"]);
+    let program = is_one_program(&desk, &[&first]);
+    // Taken out, it is a window of the same program, and the one that was used last.
+    desk.focus(view.window);
+    sleep(Duration::from_millis(200));
+    desk.press_with('w'.into(), &[CTRL, SHIFT]);
+    assert!(ends(&mut first));
+    let out = wait_for("the window", || {
+        desk.windows().into_iter().find(|one| one.title.ends_with("/a.txt"))
+    });
+    assert!(out.title.starts_with('*') && out.program == program, "{out:?}");
+    desk.focus(out.window);
+    sleep(Duration::from_millis(200));
+    fs::write(desk.path("c.txt"), "three\n").unwrap();
+    desk.asks(&["c.txt"]);
+    let all = desk.wait_for(&["/b.txt", "/c.txt"]);
+    assert!(all.iter().any(|one| one.window == out.window), "{all:?}");
+}
+
+#[test]
+fn who_waits_for_a_file_in_a_host_hears_when_it_is_closed() {
+    let desk = Desk::new("waits-there");
+    let mut host = host(&desk, "a.txt");
+    let view = shown(&desk, &host, "/a.txt");
+    let mut command = desk.command(&["--wait", "a.txt"]).spawn().unwrap();
+    sleep(Duration::from_millis(500));
+    assert!(command.try_wait().unwrap().is_none());
+    desk.close(view.window);
+    assert!(ends(&mut host));
+    assert!(command.wait().unwrap().success());
+}
+
+/// The file is then open in two programs, and nothing else can be done.
+#[test]
+fn a_frozen_program_does_not_keep_a_host() {
+    let desk = Desk::new("frozen-there");
+    desk.asks(&["b.txt"]);
+    let frozen = desk.wait_for(&["/b.txt"]).remove(0);
+    signal(frozen.program, Signal::STOP);
+    let mut host = host(&desk, "a.txt");
+    let all = desk.wait_for(&["/a.txt", "/b.txt"]);
+    let view = all.iter().find(|one| one.window != frozen.window).unwrap().window;
+    signal(frozen.program, Signal::CONT);
+    sleep(Duration::from_millis(500));
+    desk.focus(view);
+    desk.types("x");
+    desk.ctrl('s');
+    desk.wait_for_file("a.txt", "xone\ntwo\n");
+    desk.close(view);
+    assert!(ends(&mut host));
+    desk.wait_for(&["/b.txt"]);
 }
 
 /// Chooses a file in the dialog of Ctrl+O.
@@ -356,7 +451,7 @@ fn what_cannot_be_shown_is_refused() {
     fs::write(desk.path("binary"), b"a\0b").unwrap();
     for file in ["binary", "no-such-file"] {
         let mut host = host(&desk, file);
-        assert!(host.wait().unwrap().success(), "the host closes its window");
+        assert!(ends(&mut host), "the host closes its window");
         assert_eq!(desk.windows(), []);
     }
 }

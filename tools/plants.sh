@@ -44,7 +44,7 @@ plant_patience_not_asked() { sed -i 's/if (self.goes_on)() { Ok/if (self.goes_on
 plant_block_with_the_brace_before() { sed -i 's/^const NOT_AFTER_EMPTY: i64 = 20;/const NOT_AFTER_EMPTY: i64 = 0;/' crates/changes/src/slide.rs; }
 plant_common_line_lost() { sed -i 's/side.start.saturating_add(before)/side.start/' crates/changes/src/lib.rs; }
 plant_all_windows_looked_through() { sed -i 's/for &window in self.new.borrow().iter() {/for \&window in \&self.x.query_tree(self.root)?.reply()?.children {/' crates/probe/src/screen.rs; }
-plant_frozen_window_opens_later() { sed -i 's/^    read(&stream, &mut word, Instant::now.*/    drop(read(\&stream, \&mut word, Instant::now().checked_add(PATIENCE)));\n    word = [GO_ON];/' crates/instance/src/server.rs; }
+plant_frozen_window_opens_later() { sed -i 's/= word(&stream, PATIENCE.saturating_mul(2))?;/= word(\&stream, PATIENCE).unwrap_or((GO_ON, None));/' crates/instance/src/server.rs; }
 plant_wait_ends_well_on_death() { sed -i 's/match answer(&self.0, None)? {/match answer(\&self.0, None).unwrap_or(Answer::Closed) {/' crates/instance/src/client.rs; }
 plant_gits_variables_kept() { sed -i 's/starts_with(b"GIT_")/starts_with(b"GIT_DIR=")/' crates/app/src/command.rs; }
 plant_terminal_kept() { sed -i '/^pub(crate) fn listen()/,/^}/s/^    leave_session();/    if false {\n        leave_session();\n    }/' crates/app/src/program.rs; }
@@ -98,6 +98,9 @@ plant_too_long_is_cut() { sed -i 's/^pub(crate) const MOST: usize = 2 << 30;/pub
 plant_all_of_it_kept_each_time() { sed -i 's/let text = WithChanges { text: copy, since: TextCopy::changes_since };/let text = WithChanges { text: copy, since: |_: \&TextCopy, _: \&TextCopy| None };/' crates/app/src/file.rs; }
 plant_told_from_anywhere() { sed -i 's/^is_usual=0$/is_usual=1/' tools/install; }
 plant_entry_left_behind() { sed -i '/if ((is_usual)); then rm -f/d' tools/install; }
+plant_line_given_too_early() { sed -i 's/Ok(Answer::Here) => {}/Ok(Answer::Here) => {}\n        Err(_) if line.is_some() => {}/' crates/instance/src/client.rs; }
+plant_view_not_handed_on() { sed -i 's/^            Ok(Some(line)) => command::embedded(line),$/            Ok(Some(line)) if env::args_os().count() > 9 => command::embedded(line),\n            Ok(Some(line)) => program::embedded(line),/' "$main"; }
+plant_file_goes_into_a_view() { sed -i 's/window = front.filter(|front| !program.is_in_host(\*front)).or(window);/window = front.or(window);/' "$program"; }
 plant_view_with_tabs() { sed -i 's/^        ui.set_visible(self.top, !is_bare)$/        ui.set_visible(self.top, true)/' crates/app/src/window.rs; }
 plant_orphan_without_tabs() { sed -i 's/let is_bare = program.is_in_host(window);/let is_bare = true;/' "$program"; }
 plant_given_up_too_early() { sed -i 's/window.filter(|window| program.is_in_host(\*window)) else {/window.filter(|_| false) else {/' "$program"; }

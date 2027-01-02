@@ -145,6 +145,8 @@ enum What {
 /// What comes of a program that shows windows of ours in its own.
 #[derive(Clone)]
 pub(crate) enum There {
+    /// A command has handed on the line to one. Taken out by whoever handles it.
+    Line(Arc<(Mutex<Option<OwnedFd>>, Reply)>),
     /// A window that another program has shown is one of ours now.
     Moved,
     /// Whether the program that shows one of our windows has opened this file.
@@ -219,11 +221,19 @@ pub(crate) fn listen() -> Result<(), Failure> {
 fn hear(program: &Program<Message>, claim: Claim, paths: &SharedPaths) -> std::io::Result<()> {
     let (knocks, opens, late) = (program.proxy(), program.proxy(), program.proxy());
     let (came, comes) = channel();
-    let (paths, first) = (Arc::clone(paths), Mutex::new(Some(came)));
+    let (paths, first) = (Arc::clone(paths), Mutex::new(true));
     serve(
         claim,
         move |knock| drop(knocks.send(Message::Knock(knock))),
-        move |ask: Ask, reply| {
+        move |ask: Ask, line, reply| {
+            // If nobody waits for the first any more, it came late, and is done all the same.
+            came.send(()).unwrap_or(());
+            if let Some(line) = line {
+                // What was not saved the last time is left for the first command that wants a window of ours, but for the file that the host asks for.
+                let line = Arc::new((Mutex::new(Some(line)), reply));
+                drop(opens.send(Message::There(There::Line(line))));
+                return;
+            }
             // Held while the first reads, so that a second command does not open a file that is about to be recovered.
             let mut first = match first.lock() {
                 Ok(first) => first,
@@ -234,9 +244,7 @@ fn hear(program: &Program<Message>, claim: Claim, paths: &SharedPaths) -> std::i
             let command = Command { reply: Arc::new(reply), token };
             let mut wanted =
                 Wanted { new_window: ask.new_window, command: Some(command), ..Wanted::default() };
-            if let Some(came) = first.take() {
-                // If nobody waits for it any more, it came late, and is done all the same.
-                came.send(()).unwrap_or(());
+            if std::mem::take(&mut *first) {
                 let size = recovery_folder("foresheet").map_or(0, |folder| size_of_all(&folder));
                 tell_large(&mut wanted, "what was not saved", size, &opens);
                 wanted.recovered = recover(&opens);
@@ -288,7 +296,8 @@ pub(crate) fn alone(targets: Vec<Target>, until_shown: Option<Steps>) -> Result<
     Err(failed.join("\n").into())
 }
 
-/// Shows files in the window of another program, which has given us this line (docs/plan.md, section 9). It is a program of its own, beside the one that commands ask.
+/// Shows files in the window of another program, which has given us this line (docs/plan.md, section 9). Only if the program that has all windows
+/// cannot do it: this is then another, beside that.
 pub(crate) fn embedded(line: OwnedFd) -> Result<(), Failure> {
     // The host's terminal is not ours, and what is unsaved outlives the host.
     leave_session();
@@ -735,6 +744,13 @@ impl Foresheet {
         what: There,
     ) -> Result<(), UiError> {
         match what {
+            There::Line(line) => {
+                if let Some(taken) = line.0.lock().ok().and_then(|mut line| line.take()) {
+                    program.serve(taken, |asked| Message::There(There::Show(asked)));
+                    line.1.open();
+                }
+                self.first = None;
+            }
             There::Moved => {
                 if let Some(window) = from {
                     self.dress(program, window)?;
@@ -765,21 +781,31 @@ impl Foresheet {
         }
     }
 
-    /// Another program wants to show a file in its window.
-    fn show(&mut self, program: &mut Program<Message>, asked: ViewAsked) -> Result<(), UiError> {
+    /// One document has one place: if a file is open, that comes forward, in a window of ours or a host's, and the host that asks hears so.
+    fn is_elsewhere(
+        &mut self,
+        program: &mut Program<Message>,
+        asked: &ViewAsked,
+    ) -> Result<bool, UiError> {
         let known = self
             .files
             .values()
             .find(|file| file.path().is_some_and(|path| is_same(path, &asked.path)));
-        if let Some(tab) = known.and_then(|file| self.tab_of(file.id)) {
-            // One document has one place.
-            let (window, tab) = (tab.window, tab.id);
-            program.asked_by(asked.token.as_deref());
-            if let Some((frame, ui)) = self.windows.get(&window).zip(program.window(window)) {
-                ui.select_tab(frame.bar, tab)?;
-            }
-            program.raise(window);
-            program.shown_elsewhere(&asked);
+        let Some(tab) = known.and_then(|file| self.tab_of(file.id)) else { return Ok(false) };
+        let (window, tab) = (tab.window, tab.id);
+        program.asked_by(asked.token.as_deref());
+        if let Some((frame, ui)) = self.windows.get(&window).zip(program.window(window)) {
+            ui.select_tab(frame.bar, tab)?;
+        }
+        self.selected(program, tab)?;
+        program.raise(window);
+        program.shown_elsewhere(asked);
+        Ok(true)
+    }
+
+    /// Another program wants to show a file in its window.
+    fn show(&mut self, program: &mut Program<Message>, asked: ViewAsked) -> Result<(), UiError> {
+        if self.is_elsewhere(program, &asked)? {
             return Ok(());
         }
         let proxy = self.proxy.clone();
@@ -809,6 +835,10 @@ impl Foresheet {
                 return Ok(());
             }
         };
+        // Two may have asked for it at the same time.
+        if self.is_elsewhere(program, asked)? {
+            return Ok(());
+        }
         // If the host is gone meanwhile, nobody wants it.
         let (window, frame) = match Frame::open(program, &self.look, Some(asked)) {
             Ok(opened) => opened,
@@ -1430,6 +1460,8 @@ impl Foresheet {
         let blank = last.and_then(|window| self.seen_in(program, window));
         let blank = blank.filter(|id| self.files.get(id).is_some_and(File::is_blank));
         let mut window = None;
+        // What comes forward: a window of ours, or one in a host's, where no other file may go.
+        let mut front = None;
         for loaded in recovered {
             window = Some(self.add(program, loaded, window.or(last))?);
         }
@@ -1465,13 +1497,14 @@ impl Foresheet {
                 file.waiting.push(Arc::clone(&command.reply));
             }
             if let Some((tab, frame, ui)) = self.at(program, id) {
-                window = Some(tab.window);
+                front = Some(tab.window);
                 ui.select_tab(frame.bar, tab.id)?;
                 if let Some(place) = place {
                     go_to(ui, tab.pane.editor, place)?;
                 }
             }
             self.selected(program, tab)?;
+            window = front.filter(|front| !program.is_in_host(*front)).or(window);
         }
         if let Some(blank) = blank.filter(|_| window.is_some() && self.tabs.len() > 1) {
             let is_seen = last.and_then(|window| self.seen_in(program, window)) == Some(blank);
@@ -1479,8 +1512,8 @@ impl Foresheet {
                 self.close(program, blank)?;
             }
         }
-        if let Some(window) = window {
-            program.raise(window);
+        if let Some(front) = front.or(window) {
+            program.raise(front);
         }
         Ok(window)
     }

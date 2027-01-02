@@ -15,7 +15,7 @@ mod place;
 mod server;
 mod target;
 
-pub use client::{Asked, NoAnswer, ask};
+pub use client::{Asked, NoAnswer, ask, hand};
 pub use message::{Ask, NotAnAsk};
 pub use place::{Claim, Home, NoHome, leave_session};
 pub use server::{Knock, Reply, serve};
