@@ -98,7 +98,8 @@ impl App for Host {
             | EmbedNews::File(_)
             | EmbedNews::Unused(..)
             | EmbedNews::Hangs(_)
-            | EmbedNews::Ended(_) => {}
+            | EmbedNews::Ended(_)
+            | EmbedNews::OpenedAgain => {}
         }
         Ok(())
     }
@@ -140,7 +141,7 @@ fn main() -> ExitCode {
         Ok(program) => program,
         Err(why) => return say(&why.to_string()),
     };
-    let application = arguments.fold(Application::new(program), Application::argument);
+    let application = arguments.fold(Application::new("Guest", program), Application::argument);
     match run(Options::new("foresheet-host"), |program| start(program, files, application)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => say(&why.to_string()),

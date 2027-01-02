@@ -101,3 +101,5 @@ view_not_recovered|tests|what_was_not_saved_the_last_time_is_shown_there
 given_up_too_early|tests|what_is_given_up_is_there_until_all_say_yes
 host_not_answered|tests|a_view_stays_if_it_cannot_be_saved
 host_not_asked|tests|another_file_is_opened_by_the_host_or_in_a_window_of_ours
+told_from_anywhere|install|other files than wanted
+entry_left_behind|install|left behind, or theirs is gone

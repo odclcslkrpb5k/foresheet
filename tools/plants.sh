@@ -96,6 +96,8 @@ plant_closed_window_ignored() { sed -i '/^            wanted.files.clear();/d; s
 plant_memory_not_asked() { sed -i 's/^const FOR_EACH_LINE: usize = 110;/const FOR_EACH_LINE: usize = 11;/' crates/app/src/memory.rs; }
 plant_too_long_is_cut() { sed -i 's/^pub(crate) const MOST: usize = 2 << 30;/pub(crate) const MOST: usize = 3 << 30;/' crates/app/src/file.rs; }
 plant_all_of_it_kept_each_time() { sed -i 's/let text = WithChanges { text: copy, since: TextCopy::changes_since };/let text = WithChanges { text: copy, since: |_: \&TextCopy, _: \&TextCopy| None };/' crates/app/src/file.rs; }
+plant_told_from_anywhere() { sed -i 's/^is_usual=0$/is_usual=1/' tools/install; }
+plant_entry_left_behind() { sed -i '/if ((is_usual)); then rm -f/d' tools/install; }
 plant_view_with_tabs() { sed -i 's/^        ui.set_visible(self.top, !is_bare)$/        ui.set_visible(self.top, true)/' crates/app/src/window.rs; }
 plant_orphan_without_tabs() { sed -i 's/let is_bare = program.is_in_host(window);/let is_bare = true;/' "$program"; }
 plant_given_up_too_early() { sed -i 's/window.filter(|window| program.is_in_host(\*window)) else {/window.filter(|_| false) else {/' "$program"; }

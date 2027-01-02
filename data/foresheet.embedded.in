@@ -1,0 +1,10 @@
+paranoid-embedded 1
+# For programs that show others in their windows, such as file managers: paranoid-ui's docs/embedding.md, "Finding applications".
+name=Foresheet
+program=@BIN@
+argument=--embedded
+reads=openly
+# Whoever reads this knows that code and the like is text. These two are, and the desktop's lists do not say so.
+type=text/plain
+type=application/x-zerosize
+type=application/typescript

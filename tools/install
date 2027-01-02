@@ -27,6 +27,12 @@ done
 bin=$prefix/bin/foresheet
 entry=$prefix/share/applications/foresheet.desktop
 icon=$prefix/share/icons/hicolor/scalable/apps/foresheet.svg
+# Programs that show others in their windows look only below the home folder that the system's list of users has. So only the usual place is told to them:
+# of two programs for the same files they would take one. FORESHEET_HOME is for the test of this script.
+home=${FORESHEET_HOME:-$(getent passwd "$(id -u)" | cut -d: -f6)}
+embedded=$home/.local/share/paranoid/embedded
+is_usual=0
+[[ -n $home && $prefix == "$home/.local" ]] && is_usual=1
 
 # Somebody else's program of that name is not ours to replace or remove. Ours comes with its entry.
 if [[ -e $bin || -L $bin ]] && ! grep -qxF "TryExec=$bin" "$entry" 2>/dev/null; then
@@ -44,6 +50,7 @@ tell_desktop() {
 
 if ((uninstall)); then
   rm -f "$bin" "$entry" "$icon"
+  if ((is_usual)); then rm -f "$embedded/foresheet.embedded"; fi
   tell_desktop
   printf 'removed Foresheet from %s\nWhat it remembers stays in ~/.local/state/foresheet, with unsaved text if there is any.\n' "$prefix"
   exit 0
@@ -63,9 +70,20 @@ place() {
 }
 place 644 data/foresheet.svg "$icon"
 place 755 "$from" "$bin"
+if ((is_usual)); then
+  # Last, as it counts only with its program. Nobody else may write to it, or to its folder.
+  (umask 022; mkdir -p "$embedded"; sed "s|@BIN@|$bin|g" data/foresheet.embedded.in >"$embedded/.foresheet.new")
+  chmod 644 "$embedded/.foresheet.new"
+  mv -f "$embedded/.foresheet.new" "$embedded/foresheet.embedded"
+fi
 tell_desktop
 
 printf 'installed %s, with its desktop entry and icon\n' "$bin"
+if ((is_usual)) && why=$("$bin" --hosts-find-us 2>&1); then
+  printf 'Quoin, and others like it, can show text files with it in their windows\n'
+elif ((is_usual)); then
+  printf 'Quoin, and others like it, will not find it. %s\n' "$why"
+fi
 printf 'To open text files with it by default:\n  xdg-mime default foresheet.desktop text/plain\n'
 printf 'For the messages of git:\n  git config --global core.editor "foresheet --wait"\n'
 exit

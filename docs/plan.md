@@ -330,7 +330,7 @@ the status bar shows is to be changed there: encoding, line ends, indentation.
 
 A pane is built in any container of any window, and its messages name the file and not a window. Its menu without the window's part is whole (test). Tabs are there with one file too, or no tab could be dropped on them.
 
-**In another program's window** (owner, 2027-01-01; begun, not for daily use). The contract is paranoid-ui's `docs/embedding.md`. A host starts `foresheet --embedded` with a line as its standard input, and a
+**In another program's window** (owner, 2027-01-01). The contract is paranoid-ui's `docs/embedding.md`. A host starts `foresheet --embedded` with a line as its standard input, and a
 document is shown there as one more window of ours, with nothing around it.
 
 - **It is a program of its own, beside the one that commands ask,** until the toolkit has a door to hand the line in at. So a file can be open in both, as in any two programs: each sees that the other wrote.
@@ -340,7 +340,8 @@ document is shown there as one more window of ours, with nothing around it.
 - **What was not saved the last time** is shown if it is the file that was asked for. All else stays for the next start with windows.
 - **No file is opened in a view.** With Ctrl+O the host is asked to open it, one each time, and if it does not, a window of ours does.
 - **Not there yet:** dragging, input methods and the clipboard by way of the host (the toolkit's step 3), and moving a view (4).
-- The entry by which a host finds us is not installed before that.
+- **Hosts find us by an entry** (owner, 2027-01-02) that `tools/install` writes, for `~/.local` only, after Quoin's session had tried all of this in a tab. A host passes over an entry without a word to the user if others may write to its folders, so the
+  installer looks for ours with the host's own code, and says what is wrong (Engineer).
 
 `foresheet-host`, in `crates/probe`, is the host of the tests.
 

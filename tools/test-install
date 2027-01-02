@@ -6,6 +6,8 @@ shopt -s inherit_errexit
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# Never the real home: what is written there is found by other programs.
+export FORESHEET_HOME=$work/home
 fail() { printf 'test-install: %s\n' "$*" >&2; exit 1; }
 files() { find "$work" ! -type d -printf '%P\n' | LC_ALL=C sort; }
 
@@ -22,6 +24,21 @@ if grep -q '@' "$work/share/applications/foresheet.desktop"; then fail "the entr
 [[ $(grep -c "^\(Try\)\?Exec=$work/bin/foresheet" "$work/share/applications/foresheet.desktop") == 3 ]] || fail "the entry starts another program"
 tools/install --prefix "$work" --uninstall >/dev/null
 [[ -z $(files) ]] || fail "left behind: $(files)"
+
+# In the usual place other programs are told of it, and what is theirs beside it stays.
+usual=$FORESHEET_HOME/.local
+told=$usual/share/paranoid/embedded
+mkdir -p "$told"
+printf 'theirs\n' >"$told/other.embedded"
+said=$(tools/install --prefix "$usual")
+[[ $said == *'will not find it'* ]] || fail "it does not see that this is not the home of the user: $said"
+[[ $(head -n 1 "$told/foresheet.embedded") == 'paranoid-embedded 1' ]] || fail "the entry for other programs does not begin as it should"
+[[ $(grep -cxF -e "program=$usual/bin/foresheet" -e 'argument=--embedded' -e 'reads=openly' "$told/foresheet.embedded") == 3 ]] || fail "that entry says something else"
+[[ $(stat -c %a "$told/foresheet.embedded") == 644 ]] || fail "others may write to that entry"
+[[ $(find "$told" -type f | wc -l) == 2 ]] || fail "more than the entry is there"
+tools/install --prefix "$usual" --uninstall >/dev/null
+[[ $(files) == home/.local/share/paranoid/embedded/other.embedded ]] || fail "left behind, or theirs is gone: $(files)"
+rm -r "$FORESHEET_HOME"
 
 printf 'theirs\n' >"$work/bin/foresheet"
 if tools/install --prefix "$work" >/dev/null 2>&1; then fail "it replaced somebody else's program"; fi

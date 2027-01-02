@@ -70,7 +70,8 @@ After the gate, or `cargo build --release` in the container:
 tools/install
 ```
 
-It goes into `~/.local`, with a desktop entry and an icon, and `tools/install --uninstall` takes it away.
+It goes into `~/.local`, with a desktop entry and an icon, and `tools/install --uninstall` takes it away. Other programs, such as Quoin, can then show text files with it in
+their own windows; if they would not find it, the installer says why.
 
 Files dropped on a window open in it. A tab can be dragged into another window, or out into one of its own. How texts are shown and which files were open last is in `~/.local/state/foresheet/remembered`.
 

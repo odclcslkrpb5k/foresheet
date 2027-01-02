@@ -9,6 +9,7 @@ mod colors;
 mod command;
 mod dropped;
 mod file;
+mod hosts;
 mod indent;
 mod look;
 mod memory;
@@ -100,6 +101,8 @@ fn main() -> ExitCode {
             Ok(None) => Err("--embedded is for programs that show this one in their window".into()),
             Err(why) => Err(why.into()),
         }
+    } else if words.next_if(|word| word == "--hosts-find-us").is_some() {
+        hosts::find_us()
     } else if words.next_if(|word| word == "--help").is_some() {
         drop(writeln!(io::stdout(), "{USAGE}"));
         Ok(())
