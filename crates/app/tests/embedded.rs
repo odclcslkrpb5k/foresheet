@@ -99,18 +99,19 @@ fn what_is_unsaved_outlives_the_program_that_showed_it() {
 }
 
 /// Waits for the question what is to become of changes, and gives it the keyboard.
-fn question(desk: &Desk) {
+fn question(desk: &Desk) -> u32 {
     let found =
         wait_for("the question", || desk.windows().into_iter().find(|one| one.title == "Close"));
     desk.focus(found.window);
     sleep(Duration::from_millis(200));
+    found.window
 }
 
-/// Answers it, and gives the keyboard back.
+/// Answers it, and gives the keyboard back. That of another view may be there before this one has gone.
 fn answer(desk: &Desk, view: u32, key: u32, held: &[u32]) {
-    question(desk);
+    let question = question(desk);
     desk.press_with(key, held);
-    wait_for("its end", || desk.windows().iter().all(|one| one.title != "Close").then_some(()));
+    wait_for("its end", || desk.windows().iter().all(|one| one.window != question).then_some(()));
     desk.focus(view);
 }
 
