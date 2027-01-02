@@ -1,94 +1,109 @@
 //! A program that shows another one in its window, as Quoin is to show Foresheet: `foresheet-host FILE[,FILE] PROGRAM [ARGUMENT...]`. For tests, and given to nobody.
 //! After paranoid-ui's `embed`, by the same owner. The title is what the application says, so that tests of a window can look at a view. Two files are beside each
-//! other, and there is no room for more: what a view wants opened is opened if there is but one.
+//! other, and there is no room for more: what a view wants opened is opened if there is but one. Ctrl+Shift+N
+//! moves the last view to a window of its own.
 
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
 use paranoid_ui::{
-    App, Application, Embed, EmbedFile, EmbedNews, EmbedsClosed, Id, Options, Program, Row, Size,
-    Ui, UiError, Window, WindowId, run,
+    App, Application, Embed, EmbedFile, EmbedNews, EmbedsClosed, Id, Key, Options, Program, Row,
+    Size, Ui, UiError, Window, WindowId, run,
 };
 
 #[derive(Clone, Debug)]
 enum Message {
     /// What the view of this number says.
     Embed(usize, EmbedNews),
-    /// The user wants to close the window.
+    /// The user wants to close a window.
     Close,
-    /// All are closed, or all stay.
-    Closed(bool),
+    /// All in this window are closed, or all stay.
+    Closed(WindowId, bool),
+    /// Ctrl+Shift+N: the last view goes to a window of its own.
+    Move,
+}
+
+struct View {
+    window: WindowId,
+    embed: Id<Embed<Message>>,
+    title: String,
+    is_there: bool,
 }
 
 struct Host {
-    window: WindowId,
-    row: Id<Row>,
-    views: Vec<(Id<Embed<Message>>, String)>,
+    views: Vec<View>,
     application: Application,
 }
 
 impl Host {
-    fn add(&mut self, ui: &mut Ui<Message>, file: EmbedFile) -> Result<(), UiError> {
+    fn open(program: &mut Program<Message>) -> Result<(WindowId, Id<Row>), UiError> {
+        let window = Window::new("Host").size(Size::new(900, 650)).on_close(Message::Close);
+        let opened = program.open(window, |ui| {
+            ui.set_margin(0);
+            ui.on_key(|key, held| {
+                let is_move = matches!(key, Key::Char('n' | 'N')) && held.ctrl && held.shift;
+                is_move.then_some(Message::Move)
+            });
+            ui.add_expanding(ui.root(), Row::new())
+        })?;
+        opened.ok_or(UiError::Gone)
+    }
+
+    /// Makes room for a view.
+    fn add(
+        &mut self,
+        ui: &mut Ui<Message>,
+        window: WindowId,
+        row: Id<Row>,
+    ) -> Result<Id<Embed<Message>>, UiError> {
         let number = self.views.len();
         let least = Size::new(100, 100);
-        let embed = ui.add_embed(self.row, least, move |news| Message::Embed(number, news))?;
-        ui.show_in(embed, &self.application, file)?;
+        let embed = ui.add_embed(row, least, move |news| Message::Embed(number, news))?;
         ui.focus(embed)?;
-        self.views.push((embed, String::new()));
-        Ok(())
+        self.views.push(View { window, embed, title: String::new(), is_there: true });
+        Ok(embed)
     }
-}
 
-impl App for Host {
-    type Message = Message;
+    fn of(&self, window: WindowId) -> impl Iterator<Item = &View> {
+        self.views.iter().filter(move |view| view.is_there && view.window == window)
+    }
 
-    fn update(
+    fn heard(
         &mut self,
         program: &mut Program<Message>,
-        _from: Option<WindowId>,
-        message: Message,
+        number: usize,
+        news: EmbedNews,
     ) -> Result<(), UiError> {
-        let (number, news) = match message {
-            Message::Close => {
-                let all: Vec<_> =
-                    self.views.iter().map(|(embed, _)| (self.window, *embed)).collect();
-                program.close_embeds(&all, |closed| {
-                    Message::Closed(matches!(closed, EmbedsClosed::All))
-                });
-                return Ok(());
-            }
-            Message::Closed(all) => {
-                if all {
-                    program.close(self.window);
-                }
-                return Ok(());
-            }
-            Message::Embed(number, news) => (number, news),
-        };
-        let Some(&(embed, _)) = self.views.get(number) else { return Ok(()) };
+        let Some(view) = self.views.get_mut(number) else { return Ok(()) };
+        let (window, embed) = (view.window, view.embed);
         match news {
             EmbedNews::Title(title) => {
-                if let Some((_, known)) = self.views.get_mut(number) {
-                    *known = title;
-                }
-                let titles: Vec<&str> =
-                    self.views.iter().map(|(_, title)| title.as_str()).collect();
-                if let Some(ui) = program.window(self.window) {
+                view.title = title;
+                let titles: Vec<&str> = self.of(window).map(|view| view.title.as_str()).collect();
+                if let Some(ui) = program.window(window) {
                     ui.set_title(titles.join(" | "));
                 }
             }
             EmbedNews::Refused(why) => {
                 say(&why);
-                program.close(self.window);
+                program.close(window);
             }
-            EmbedNews::CloseMe | EmbedNews::Elsewhere => program.close(self.window),
-            EmbedNews::BringForward | EmbedNews::Asking => program.raise(self.window),
+            EmbedNews::Moved => {
+                view.is_there = false;
+                if self.of(window).next().is_none() {
+                    program.close(window);
+                }
+            }
+            EmbedNews::CloseMe | EmbedNews::Elsewhere => program.close(window),
+            EmbedNews::BringForward | EmbedNews::Asking => program.raise(window),
             EmbedNews::OpenOther { ask, file } => {
-                let Some(ui) = program.window(self.window) else { return Ok(()) };
                 let is_open = self.views.len() < 2;
+                let Some(ui) = program.window(window) else { return Ok(()) };
                 if is_open {
-                    self.add(ui, file)?;
+                    let row = ui.add_expanding(ui.root(), Row::new())?;
+                    let other = self.add(ui, window, row)?;
+                    ui.show_in(other, &self.application, file)?;
                 }
                 ui.update_view(embed, |embed| embed.opened(ask, is_open))?;
             }
@@ -105,21 +120,50 @@ impl App for Host {
     }
 }
 
+impl App for Host {
+    type Message = Message;
+
+    fn update(
+        &mut self,
+        program: &mut Program<Message>,
+        from: Option<WindowId>,
+        message: Message,
+    ) -> Result<(), UiError> {
+        match message {
+            Message::Close => {
+                let Some(window) = from else { return Ok(()) };
+                let all: Vec<_> = self.of(window).map(|view| (window, view.embed)).collect();
+                program.close_embeds(&all, move |closed| {
+                    Message::Closed(window, matches!(closed, EmbedsClosed::All))
+                });
+            }
+            Message::Closed(window, true) => program.close(window),
+            Message::Closed(_, false) => {}
+            Message::Move => {
+                let last = self.views.iter().rfind(|view| view.is_there);
+                let Some(old) = last.map(|view| (view.window, view.embed)) else { return Ok(()) };
+                let (window, row) = Self::open(program)?;
+                let ui = program.window(window).ok_or(UiError::Gone)?;
+                let embed = self.add(ui, window, row)?;
+                program.move_embed(old, (window, embed))?;
+            }
+            Message::Embed(number, news) => self.heard(program, number, news)?,
+        }
+        Ok(())
+    }
+}
+
 fn start(
     program: &mut Program<Message>,
     files: Vec<EmbedFile>,
     application: Application,
 ) -> Result<Host, UiError> {
-    let window = Window::new("Host").size(Size::new(900, 650)).on_close(Message::Close);
-    let opened = program.open(window, |ui| {
-        ui.set_margin(0);
-        ui.add_expanding(ui.root(), Row::new())
-    })?;
-    let (window, row) = opened.ok_or(UiError::Gone)?;
-    let mut host = Host { window, row, views: Vec::new(), application };
+    let (window, row) = Host::open(program)?;
+    let mut host = Host { views: Vec::new(), application };
     let ui = program.window(window).ok_or(UiError::Gone)?;
     for file in files {
-        host.add(ui, file)?;
+        let embed = host.add(ui, window, row)?;
+        ui.show_in(embed, &host.application, file)?;
     }
     Ok(host)
 }
