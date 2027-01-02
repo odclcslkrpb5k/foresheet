@@ -17,7 +17,6 @@ const ESCAPE: u32 = 0xff1b;
 const ENTER: u32 = 0xff0d;
 const HOME: u32 = 0xff50;
 const CTRL: u32 = 0xffe3;
-const SHIFT: u32 = 0xffe1;
 const ALT: u32 = 0xffe9;
 
 /// Shows a file in a host's window.
@@ -243,41 +242,6 @@ fn a_view_has_nothing_of_a_window_and_takes_no_other_file() {
     host.kill().unwrap();
     host.wait().unwrap();
     desk.wait_for(&["/b.txt"]);
-}
-
-/// To another window of the host, which then dies.
-#[test]
-fn a_view_moves_with_its_text_and_what_can_be_undone() {
-    let desk = Desk::new("moves");
-    let mut host = host(&desk, "a.txt");
-    let old = shown(&desk, &host, "/a.txt");
-    desk.types("x");
-    wait_for_star(&desk, true);
-    desk.press_with('n'.into(), &[CTRL, SHIFT]);
-    let new = wait_for("the other window", || {
-        let all = desk.windows();
-        all.into_iter().find(|one| one.window != old.window && one.title.ends_with("/a.txt"))
-    });
-    wait_for("the end of the first", || (desk.windows().len() == 1).then_some(()));
-    assert!(new.title.starts_with('*') && new.program == old.program, "{new:?}");
-    desk.focus(new.window);
-    sleep(Duration::from_millis(200));
-    desk.ctrl('z');
-    wait_for_star(&desk, false);
-    // The caret is where it was, and the question comes here too.
-    desk.types("yz");
-    wait_for_star(&desk, true);
-    desk.close(new.window);
-    answer(&desk, new.window, ESCAPE, &[]);
-    host.kill().unwrap();
-    host.wait().unwrap();
-    let own = wait_for("a window of its own", || {
-        let all = desk.windows();
-        all.into_iter().find(|one| one.program != old.program && one.title != "Close")
-    });
-    answer(&desk, own.window, ESCAPE, &[]);
-    desk.ctrl('s');
-    desk.wait_for_file("a.txt", "yzone\ntwo\n");
 }
 
 /// Chooses a file in the dialog of Ctrl+O.

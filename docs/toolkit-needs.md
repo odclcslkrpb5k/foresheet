@@ -75,7 +75,6 @@ window. `raise` takes only this program's own time. Tried by nobody yet.
 25. ~~The buttons of a block between two lines drawn as all others, and no empty line in one without a text.~~ Done (60e92e8, 2027-01-01).
 26. ~~To hear when a view has become a window of ours.~~ 27. ~~To ask the host from a view to open another file.~~ Done (a709b5e, 2027-01-02).
 28. `set_visible` on a bar of tabs holds only until the next change of a tab, its title included: the bar shows itself again. Ours is in a column of its own, which we hide. It should stay hidden.
-29. Files dropped on a view: `accept_drops_anywhere` hears nothing there (said by the toolkit itself, 2027-01-02).
 15. To be tried: **the first picture before the window is shown.** On the owner's desktop Foresheet asks for its window after 9 to 15 ms, the first picture is drawn some 50 ms later, and
     the server has read it after 35 more. Cartouche measured a window that has its picture as background before it is mapped, and that was its quickest. Every program would gain.
 
