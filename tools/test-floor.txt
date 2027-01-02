@@ -18,6 +18,6 @@ foresheet::bin/foresheet 31
 foresheet::changes 7
 foresheet::cli 5
 foresheet::editing 22
-foresheet::embedded 11
+foresheet::embedded 12
 foresheet::looks 8
 foresheet::one_program 9

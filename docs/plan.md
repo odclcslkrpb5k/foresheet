@@ -340,6 +340,7 @@ document is shown there as one more window of ours, with nothing around it.
 - **What was not saved the last time** is shown if it is the file that was asked for. All else stays for the next start with windows.
 - **No file is opened in a view.** With Ctrl+O the host is asked to open it, one each time, and if it does not, a window of ours does.
 - **A view moves to another window of its host, or to another host,** with its text, undo, carets and what is unsaved (8d1d5b9; test). Nothing of it is ours. Input methods write there too.
+- **Taken out of its host, it is a window like all others** (owner, by Quoin's session, 2027-01-02; d2f9ee3, test): the tab is dropped on no window, nothing is closed, and so nothing is asked. It is still a program of its own.
 - **Host and Foresheet are updated one at a time,** and so are of different age. On 8d1d5b9 that ended each view (2027-01-02, found by Quoin's session and not by us, as our host was always built with us); from ad4c429 on they get along.
   Before another commit of paranoid-ui is pushed, the tests in `embedded.rs` run with the host of the last push and this Foresheet, and the other way round (Administer). Only what the older one cannot know may fail.
 - **Not there yet:** a file that is dropped on a view opens nowhere.

@@ -1,7 +1,7 @@
 //! A program that shows another one in its window, as Quoin is to show Foresheet: `foresheet-host FILE[,FILE] PROGRAM [ARGUMENT...]`. For tests, and given to nobody.
 //! After paranoid-ui's `embed`, by the same owner. The title is what the application says, so that tests of a window can look at a view. Two files are beside each
 //! other, and there is no room for more: what a view wants opened is opened if there is but one. Ctrl+Shift+N
-//! moves the last view to a window of its own.
+//! moves the last view to another window, and Ctrl+Shift+W makes a window of its own application's of it.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -20,8 +20,10 @@ enum Message {
     Close,
     /// All in this window are closed, or all stay.
     Closed(WindowId, bool),
-    /// Ctrl+Shift+N: the last view goes to a window of its own.
+    /// Ctrl+Shift+N: the last view goes to another window of this program.
     Move,
+    /// Ctrl+Shift+W: the last view becomes a window of its own program's, as if its tab had been dropped on no window.
+    Home,
 }
 
 struct View {
@@ -42,8 +44,12 @@ impl Host {
         let opened = program.open(window, |ui| {
             ui.set_margin(0);
             ui.on_key(|key, held| {
-                let is_move = matches!(key, Key::Char('n' | 'N')) && held.ctrl && held.shift;
-                is_move.then_some(Message::Move)
+                let Key::Char(letter) = key else { return None };
+                match letter.to_ascii_lowercase() {
+                    'n' if held.ctrl && held.shift => Some(Message::Move),
+                    'w' if held.ctrl && held.shift => Some(Message::Home),
+                    _ => None,
+                }
             });
             ui.add_expanding(ui.root(), Row::new())
         })?;
@@ -67,6 +73,11 @@ impl Host {
 
     fn of(&self, window: WindowId) -> impl Iterator<Item = &View> {
         self.views.iter().filter(move |view| view.is_there && view.window == window)
+    }
+
+    fn last(&self) -> Option<(WindowId, Id<Embed<Message>>)> {
+        let last = self.views.iter().rfind(|view| view.is_there);
+        last.map(|view| (view.window, view.embed))
     }
 
     fn heard(
@@ -107,7 +118,8 @@ impl Host {
                 }
                 ui.update_view(embed, |embed| embed.opened(ask, is_open))?;
             }
-            EmbedNews::Status(_)
+            EmbedNews::Stays { .. }
+            | EmbedNews::Status(_)
             | EmbedNews::Progress { .. }
             | EmbedNews::Unsaved(_)
             | EmbedNews::File(_)
@@ -139,9 +151,13 @@ impl App for Host {
             }
             Message::Closed(window, true) => program.close(window),
             Message::Closed(_, false) => {}
+            Message::Home => {
+                if let Some((window, embed)) = self.last() {
+                    program.send_home(window, embed)?;
+                }
+            }
             Message::Move => {
-                let last = self.views.iter().rfind(|view| view.is_there);
-                let Some(old) = last.map(|view| (view.window, view.embed)) else { return Ok(()) };
+                let Some(old) = self.last() else { return Ok(()) };
                 let (window, row) = Self::open(program)?;
                 let ui = program.window(window).ok_or(UiError::Gone)?;
                 let embed = self.add(ui, window, row)?;

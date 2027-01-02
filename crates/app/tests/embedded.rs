@@ -280,6 +280,39 @@ fn a_view_moves_with_its_text_and_what_can_be_undone() {
     desk.wait_for_file("a.txt", "yzone\ntwo\n");
 }
 
+/// The user drags its tab out of the host and drops it on no window.
+#[test]
+fn a_view_that_is_taken_out_is_a_window_like_all_others() {
+    let desk = Desk::new("home");
+    let mut host = host(&desk, "a.txt");
+    let view = shown(&desk, &host, "/a.txt");
+    desk.types("x");
+    wait_for_star(&desk, true);
+    desk.press_with('w'.into(), &[CTRL, SHIFT]);
+    let own = wait_for("a window of its own", || {
+        desk.windows().into_iter().find(|one| one.program != view.program)
+    });
+    assert!(own.title.starts_with('*') && own.title.ends_with("/a.txt"), "{own:?}");
+    assert!(host.wait().unwrap().success(), "the host has nothing left");
+    sleep(Duration::from_millis(500));
+    // Nothing is closed, and so there is no question.
+    assert_eq!(desk.wait_for(&["/a.txt"])[0].window, own.window);
+    desk.focus(own.window);
+    desk.ctrl('z');
+    wait_for_star(&desk, false);
+    // It has tabs, and what a window does.
+    desk.ctrl('n');
+    desk.wait_for(&["Untitled"]);
+    desk.ctrl('w');
+    desk.wait_for(&["/a.txt"]);
+    desk.types("y");
+    wait_for_star(&desk, true);
+    desk.close(own.window);
+    answer(&desk, own.window, ENTER, &[]);
+    desk.wait_for_file("a.txt", "yone\ntwo\n");
+    desk.wait_for(&[]);
+}
+
 /// Chooses a file in the dialog of Ctrl+O.
 fn choose(desk: &Desk, name: &str) {
     desk.ctrl('o');
