@@ -17,7 +17,7 @@ foresheet-probe::screen 2
 foresheet::bin/foresheet 31
 foresheet::changes 7
 foresheet::cli 5
-foresheet::editing 22
+foresheet::editing 24
 foresheet::embedded 16
 foresheet::looks 8
 foresheet::one_program 9

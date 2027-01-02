@@ -1641,7 +1641,7 @@ impl Foresheet {
         let unsaved: Vec<_> = files
             .iter()
             .filter_map(|id| self.files.get(id))
-            .filter(|file| file.is_unsaved())
+            .filter(|file| file.is_unsaved() && !file.is_being_saved())
             .collect();
         if unsaved.is_empty() {
             return self.close_all(program, &files, Unsaved::Discard);
@@ -1682,6 +1682,11 @@ impl Foresheet {
                     if let Some(window) = window {
                         program.keep_open(window);
                     }
+                }
+                // The user has saved it, whatever is said of the others.
+                Unsaved::Save | Unsaved::Discard if file.is_unsaved() && file.is_being_saved() => {
+                    file.end = End::OnceSaved;
+                    self.leaving.extend(window);
                 }
                 Unsaved::Save if file.is_unsaved() => {
                     file.end = End::OnceSaved;

@@ -149,6 +149,32 @@ fn closing_asks_if_something_would_be_lost() {
     desk.wait_for(&[]);
 }
 
+/// As one does it: Ctrl+S and Ctrl+W, and the disk is not done yet. The text is large, so that it takes a while.
+#[test]
+fn closing_waits_for_a_save_and_does_not_ask() {
+    let text = "one\n".repeat(8 << 20);
+    let (desk, window) = open("at-once", &text);
+    desk.types("x");
+    wait_until_unsaved(&desk, &window, true);
+    desk.ctrl('s');
+    desk.ctrl('w');
+    desk.wait_for(&[]);
+    let saved = read(&desk);
+    assert!(saved.len() == text.len() + 1 && saved.starts_with("xone\n"), "{}", saved.len());
+}
+
+/// What is typed after that is not in the save, and so it is not closed.
+#[test]
+fn what_is_typed_while_it_is_saved_is_not_closed() {
+    let (desk, window) = open("and-typed", &"one\n".repeat(8 << 20));
+    desk.types("x");
+    wait_until_unsaved(&desk, &window, true);
+    desk.ctrl('s');
+    desk.types("y");
+    desk.ctrl('w');
+    desk.wait_for(&["/a.txt", "Close"]);
+}
+
 #[test]
 fn a_file_that_was_removed_is_not_closed_without_asking() {
     let (desk, window) = open("removed", "one\n");

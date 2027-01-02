@@ -101,6 +101,8 @@ plant_entry_left_behind() { sed -i '/if ((is_usual)); then rm -f/d' tools/instal
 plant_line_given_too_early() { sed -i 's/Ok(Answer::Here) => {}/Ok(Answer::Here) => {}\n        Err(_) if line.is_some() => {}/' crates/instance/src/client.rs; }
 plant_view_not_handed_on() { sed -i 's/^            Ok(Some(line)) => command::embedded(line),$/            Ok(Some(line)) if env::args_os().count() > 9 => command::embedded(line),\n            Ok(Some(line)) => program::embedded(line),/' "$main"; }
 plant_file_goes_into_a_view() { sed -i 's/window = front.filter(|front| !program.is_in_host(\*front)).or(window);/window = front.or(window);/' "$program"; }
+plant_asks_while_it_saves() { sed -i 's/file.is_unsaved() \&\& !file.is_being_saved()/file.is_unsaved()/' "$program"; }
+plant_closes_what_is_not_in_the_save() { sed -i 's/self.saving != Saving::No \&\& self.writes == Some((self.text.version(), self.encoding))/self.saving != Saving::No/' crates/app/src/file.rs; }
 plant_view_with_tabs() { sed -i 's/^        ui.set_visible(self.top, !is_bare)$/        ui.set_visible(self.top, true)/' crates/app/src/window.rs; }
 plant_orphan_without_tabs() { sed -i 's/let is_bare = program.is_in_host(window);/let is_bare = true;/' "$program"; }
 plant_given_up_too_early() { sed -i 's/window.filter(|window| program.is_in_host(\*window)) else {/window.filter(|_| false) else {/' "$program"; }

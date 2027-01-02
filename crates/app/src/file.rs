@@ -353,6 +353,8 @@ pub(crate) struct File {
     before: Option<(Option<Document>, Over, Option<Watch>)>,
     disk: Disk,
     saving: Saving,
+    /// What the last save that was asked for writes, at least.
+    writes: Option<(Version, Encoding)>,
     pub(crate) end: End,
     notice: Option<Notice>,
     /// Made at the first change: most files are only looked at.
@@ -388,6 +390,7 @@ impl File {
             before: None,
             disk: Disk::HasIt,
             saving: Saving::No,
+            writes: None,
             end: End::Open,
             notice: None,
             recovery: None,
@@ -467,6 +470,11 @@ impl File {
         // Without a name there is nothing on a disk that could have another encoding.
         let is_other = self.encoding != self.saved_encoding && self.document.is_some();
         self.text.is_changed() || is_other || self.disk == Disk::Gone
+    }
+
+    /// Whether all that is unsaved is being written just now. Closing waits for that, and asks nothing: if it fails, the file stays open.
+    pub(crate) fn is_being_saved(&self) -> bool {
+        self.saving != Saving::No && self.writes == Some((self.text.version(), self.encoding))
     }
 
     /// The encoding that it is saved in, and whether it was guessed.
@@ -551,9 +559,8 @@ impl File {
                 return;
             }
             About::Edited => {
-                if self.end == End::GivenUp {
-                    self.end = End::Open;
-                }
+                // Whatever was said about closing was not about this.
+                self.end = End::Open;
                 self.colors.follow();
                 self.compare_with_git();
                 if self.text.undone() == Some(THEIRS) {
@@ -725,6 +732,7 @@ impl File {
 
     /// `has_copy` says that a recovery copy is on the disk, or that there can be none.
     fn write_now(&mut self, keep: impl Fn() -> KeepAlive, has_copy: bool) {
+        self.writes = Some((self.text.version(), self.encoding));
         if self.saving != Saving::No {
             if self.saving == Saving::UnderWay {
                 self.saving = Saving::ThenAgain;
